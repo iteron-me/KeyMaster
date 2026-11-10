@@ -100,8 +100,8 @@ struct ScreenshotSelectionView: View {
             .contentShape(Rectangle())
             .gesture(dragGesture(in: proxy.size))
             .simultaneousGesture(tapGesture(in: proxy.size))
-            .onContinuousHover(coordinateSpace: .local) { phase in
-                handleHover(phase)
+            .background {
+                ScreenshotMouseTrackingView(onHover: handleHover)
             }
             .onAppear {
                 currentCursorKind.apply()
@@ -1336,6 +1336,65 @@ private extension CGBitmapInfo {
     }
 }
 
+private struct ScreenshotMouseTrackingView: NSViewRepresentable {
+    var onHover: (HoverPhase) -> Void
+
+    func makeNSView(context: Context) -> ScreenshotMouseTrackingNSView {
+        let view = ScreenshotMouseTrackingNSView()
+        view.onHover = onHover
+        return view
+    }
+
+    func updateNSView(_ nsView: ScreenshotMouseTrackingNSView, context: Context) {
+        nsView.onHover = onHover
+    }
+
+    static func dismantleNSView(_ nsView: ScreenshotMouseTrackingNSView, coordinator: ()) {
+        nsView.onHover = nil
+    }
+}
+
+// Keep the custom cursor tied to AppKit mouse events rather than SwiftUI hover
+// delivery, which can stop updating in borderless screenshot windows.
+final class ScreenshotMouseTrackingNSView: NSView {
+    var onHover: ((HoverPhase) -> Void)?
+    private var mouseTrackingArea: NSTrackingArea?
+
+    override var isFlipped: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+
+    override func updateTrackingAreas() {
+        if let mouseTrackingArea {
+            removeTrackingArea(mouseTrackingArea)
+        }
+        super.updateTrackingAreas()
+
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect, .enabledDuringMouseDrag],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        mouseTrackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        mouseMoved(with: event)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        onHover?(.active(convert(event.locationInWindow, from: nil)))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        onHover?(.ended)
+    }
+}
+
 private struct CursorVisibilityView: NSViewRepresentable {
     var isHidden: Bool
 
@@ -1356,6 +1415,13 @@ private struct CursorVisibilityView: NSViewRepresentable {
 
 private final class CursorVisibilityNSView: NSView {
     private var isCursorHidden = false
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            restoreCursorIfNeeded()
+        }
+    }
 
     fileprivate func setHidden(_ shouldHide: Bool) {
         guard shouldHide != isCursorHidden else {

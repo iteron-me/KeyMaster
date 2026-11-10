@@ -12,6 +12,7 @@
 		07DFA2FA5349C24CF5BC053B /* CalendarTodoStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A21C086C88C01EE2344A2B5 /* CalendarTodoStoreTests.swift */; };
 		0A4AEB6A54B7FD404C01F09B /* ApplicationMenuSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1D06D244225F5D1E7F25E56 /* ApplicationMenuSession.swift */; };
 		0EC04153CC44DE976F0A3068 /* ScreenshotOverlayController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64D034DC6860C3A76043E7A9 /* ScreenshotOverlayController.swift */; };
+		0FA79C0635847FFA8CE4348A /* ScreenshotMouseTrackingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1BDC51D727584C8F6196A36 /* ScreenshotMouseTrackingTests.swift */; };
 		1333D8EAFA11812E6F25C2C8 /* ScreenshotServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B6F714D25B2D2CAC301C499 /* ScreenshotServiceTests.swift */; };
 		1D09A8164B69B522519FA9E1 /* WindowManagementWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD5E5FC97B85969D16E3D452 /* WindowManagementWindow.swift */; };
 		225B61AEF514C10A1B47F421 /* ScreenNavigationController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 689109BC6C192B591032FA77 /* ScreenNavigationController.swift */; };
@@ -147,6 +148,7 @@
 		EE1004CF0DBEACDF634EDA36 /* PermissionService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionService.swift; sourceTree = "<group>"; };
 		F022291732D0DD9A28511FAE /* ConfigurationArchiveServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfigurationArchiveServiceTests.swift; sourceTree = "<group>"; };
 		F196AA6A1933DFB35C8E85B7 /* KeyboardEventEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardEventEngine.swift; sourceTree = "<group>"; };
+		F1BDC51D727584C8F6196A36 /* ScreenshotMouseTrackingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotMouseTrackingTests.swift; sourceTree = "<group>"; };
 		F5B81786FD6A712505B37E14 /* KeyActionMenuPopoverPresenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyActionMenuPopoverPresenter.swift; sourceTree = "<group>"; };
 		F6ADBAC5611A47B1F45A49B8 /* AppStateConfigurationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStateConfigurationTests.swift; sourceTree = "<group>"; };
 		FFB8F596FB5014FD0FB51DFC /* CalendarTodoStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarTodoStore.swift; sourceTree = "<group>"; };
@@ -306,6 +308,7 @@
 				4A21C086C88C01EE2344A2B5 /* CalendarTodoStoreTests.swift */,
 				F022291732D0DD9A28511FAE /* ConfigurationArchiveServiceTests.swift */,
 				B5C115C57E64202760A3F9F5 /* HintGeneratorTests.swift */,
+				F1BDC51D727584C8F6196A36 /* ScreenshotMouseTrackingTests.swift */,
 				8B6F714D25B2D2CAC301C499 /* ScreenshotServiceTests.swift */,
 				8B16CF4A0D6495FB8CB16433 /* WindowManagementTests.swift */,
 			);
@@ -518,6 +521,7 @@
 				07DFA2FA5349C24CF5BC053B /* CalendarTodoStoreTests.swift in Sources */,
 				CC5D0E8C22DB9C14C22537CE /* ConfigurationArchiveServiceTests.swift in Sources */,
 				7003E11EF4876A9C30ED8235 /* HintGeneratorTests.swift in Sources */,
+				0FA79C0635847FFA8CE4348A /* ScreenshotMouseTrackingTests.swift in Sources */,
 				1333D8EAFA11812E6F25C2C8 /* ScreenshotServiceTests.swift in Sources */,
 				73047D24DBFB588B0C2AAFBF /* WindowManagementTests.swift in Sources */,
 			);

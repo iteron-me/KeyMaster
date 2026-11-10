@@ -92,6 +92,7 @@ final class ScreenshotOverlayController {
             window.level = .screenSaver
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
             window.ignoresMouseEvents = false
+            window.acceptsMouseMovedEvents = true
             return window
         }
 
