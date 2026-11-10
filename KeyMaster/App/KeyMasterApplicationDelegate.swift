@@ -171,6 +171,15 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate, NSWin
         exportItem.isEnabled = true
         menu.addItem(exportItem)
 
+        menu.addItem(.separator())
+        let quitItem = NSMenuItem(
+            title: "Quit KeyMaster",
+            action: #selector(NSApplication.terminate(_:)),
+            keyEquivalent: "q"
+        )
+        quitItem.target = NSApp
+        menu.addItem(quitItem)
+
         NSMenu.popUpContextMenu(menu, with: event, for: button)
     }
 
