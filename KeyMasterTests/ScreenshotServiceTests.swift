@@ -163,6 +163,57 @@ final class ScreenshotServiceTests: XCTestCase {
         XCTAssertTrue(pasteboard.types?.contains(.png) == true)
     }
 
+    func testResizingSelectionKeepsRectangleOnOriginalRetinaPixels() throws {
+        let displaySize = CGSize(width: 50, height: 50)
+        let screenImage = try makeImage(
+            width: 100, height: 100, pixels: Array(repeating: white, count: 10_000)
+        )
+        var selection = CGRect(x: 10, y: 10, width: 20, height: 20)
+        var annotation = ScreenshotAnnotation(content: .rectangle(CGRect(x: 4, y: 5, width: 8, height: 6)))
+        let fullCapture = try ScreenshotService.capture(
+            rect: CGRect(origin: .zero, size: displaySize),
+            annotations: [ScreenshotAnnotation(content: .rectangle(CGRect(x: 14, y: 15, width: 8, height: 6)))],
+            from: screenImage,
+            displaySize: displaySize
+        )
+        let annotatedScreen = try XCTUnwrap(fullCapture.cgImage(forProposedRect: nil, context: nil, hints: nil))
+
+        // Expand and shrink each corner, crop through the annotation, then restore the selection.
+        for resized in [
+            CGRect(x: 5, y: 6, width: 25, height: 24),
+            CGRect(x: 5, y: 12, width: 32, height: 18),
+            CGRect(x: 12, y: 12, width: 25, height: 28),
+            CGRect(x: 12, y: 12, width: 35, height: 35),
+            CGRect(x: 18, y: 18, width: 12, height: 12),
+            CGRect(x: 10, y: 10, width: 20, height: 20)
+        ] {
+            annotation = annotation.rebased(from: selection.origin, to: resized.origin)
+            selection = resized
+            let actual = try ScreenshotService.capture(
+                rect: resized, annotations: [annotation], from: screenImage, displaySize: displaySize
+            )
+            let expected = try ScreenshotService.capture(
+                rect: resized, from: annotatedScreen, displaySize: displaySize
+            )
+            let actualImage = try XCTUnwrap(actual.cgImage(forProposedRect: nil, context: nil, hints: nil))
+            let expectedImage = try XCTUnwrap(expected.cgImage(forProposedRect: nil, context: nil, hints: nil))
+            XCTAssertEqual(try renderedPixels(in: actualImage), try renderedPixels(in: expectedImage))
+        }
+    }
+
+    func testResizingSelectionPreservesTextPositionAndAnnotationIdentity() {
+        let annotation = ScreenshotAnnotation(content: .text(
+            ScreenshotTextAnnotation(text: "Note", origin: CGPoint(x: 20, y: 30))
+        ))
+        let originalOrigin = CGPoint(x: 100, y: 200)
+        let resizedOrigin = CGPoint(x: 80, y: 190)
+        let rebased = annotation.rebased(from: originalOrigin, to: resizedOrigin)
+
+        XCTAssertEqual(rebased.id, annotation.id)
+        XCTAssertEqual(rebased.content, .text(ScreenshotTextAnnotation(text: "Note", origin: CGPoint(x: 40, y: 40))))
+        XCTAssertEqual(rebased.rebased(from: resizedOrigin, to: originalOrigin), annotation)
+    }
+
     private func makeImage(width: Int, height: Int, pixels: [Pixel]) throws -> CGImage {
         let data = Data(pixels.flatMap(\.components))
         let provider = try XCTUnwrap(CGDataProvider(data: data as CFData))

@@ -25,6 +25,8 @@ struct ScreenshotSelectionView: View {
     @State private var copiedColorHex: String?
     @State private var isHoveringToolbar = false
     @State private var hoveredToolbarItem: ScreenshotToolbarItem?
+    @State private var toolbarBounds = CGRect.zero
+    @State private var toolbarItemBounds: [ScreenshotToolbarItem: CGRect] = [:]
     @FocusState private var isTextFieldFocused: Bool
 
     var body: some View {
@@ -97,6 +99,7 @@ struct ScreenshotSelectionView: View {
                     .frame(width: 0, height: 0)
             }
             .ignoresSafeArea()
+            .coordinateSpace(name: "screenshotCanvas")
             .contentShape(Rectangle())
             .gesture(dragGesture(in: proxy.size))
             .simultaneousGesture(tapGesture(in: proxy.size))
@@ -199,7 +202,7 @@ struct ScreenshotSelectionView: View {
                             .stroke(.white.opacity(0.14), lineWidth: 1)
                     )
                     .shadow(color: .black.opacity(0.28), radius: 8, y: 3)
-                    .offset(x: hoveredToolbarItem.tooltipOffsetX, y: 40)
+                    .offset(x: hoveredToolbarItem.tooltipOffsetX, y: position.y + 60 < size.height ? 40 : -40)
                     .allowsHitTesting(false)
                     .transition(.opacity)
             }
@@ -220,8 +223,10 @@ struct ScreenshotSelectionView: View {
             .keyboardShortcut(.cancelAction)
             .buttonStyle(ScreenshotToolbarIconButtonStyle())
             .help(ScreenshotToolbarItem.close.tooltip)
-            .onHover { isHovered in
-                updateToolbarHover(.close, isHovered: isHovered)
+            .onGeometryChange(for: CGRect.self) {
+                $0.frame(in: .named("screenshotCanvas"))
+            } action: {
+                toolbarItemBounds[.close] = $0
             }
 
             Button {
@@ -232,8 +237,10 @@ struct ScreenshotSelectionView: View {
             }
             .buttonStyle(ScreenshotToolbarIconButtonStyle(isActive: annotationMode == .rectangle))
             .help(ScreenshotToolbarItem.annotate.tooltip)
-            .onHover { isHovered in
-                updateToolbarHover(.annotate, isHovered: isHovered)
+            .onGeometryChange(for: CGRect.self) {
+                $0.frame(in: .named("screenshotCanvas"))
+            } action: {
+                toolbarItemBounds[.annotate] = $0
             }
 
             Button {
@@ -244,8 +251,10 @@ struct ScreenshotSelectionView: View {
             }
             .buttonStyle(ScreenshotToolbarIconButtonStyle(isActive: annotationMode == .text))
             .help(ScreenshotToolbarItem.text.tooltip)
-            .onHover { isHovered in
-                updateToolbarHover(.text, isHovered: isHovered)
+            .onGeometryChange(for: CGRect.self) {
+                $0.frame(in: .named("screenshotCanvas"))
+            } action: {
+                toolbarItemBounds[.text] = $0
             }
 
             Button {
@@ -257,8 +266,10 @@ struct ScreenshotSelectionView: View {
             }
             .buttonStyle(ScreenshotToolbarIconButtonStyle())
             .help(ScreenshotToolbarItem.pin.tooltip)
-            .onHover { isHovered in
-                updateToolbarHover(.pin, isHovered: isHovered)
+            .onGeometryChange(for: CGRect.self) {
+                $0.frame(in: .named("screenshotCanvas"))
+            } action: {
+                toolbarItemBounds[.pin] = $0
             }
 
             Button {
@@ -271,18 +282,19 @@ struct ScreenshotSelectionView: View {
             .keyboardShortcut("c", modifiers: .command)
             .buttonStyle(ScreenshotToolbarIconButtonStyle())
             .help(ScreenshotToolbarItem.copy.tooltip)
-            .onHover { isHovered in
-                updateToolbarHover(.copy, isHovered: isHovered)
-            }
-        }
-        .onHover { isHovered in
-            isHoveringToolbar = isHovered
-            if !isHovered {
-                hoveredToolbarItem = nil
+            .onGeometryChange(for: CGRect.self) {
+                $0.frame(in: .named("screenshotCanvas"))
+            } action: {
+                toolbarItemBounds[.copy] = $0
             }
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
+        .onGeometryChange(for: CGRect.self) {
+            $0.frame(in: .named("screenshotCanvas"))
+        } action: {
+            toolbarBounds = $0
+        }
         .background(.ultraThinMaterial, in: Capsule())
         .overlay(
             Capsule()
@@ -291,12 +303,13 @@ struct ScreenshotSelectionView: View {
         .shadow(color: .black.opacity(0.28), radius: 12, y: 6)
     }
 
-    private func updateToolbarHover(_ item: ScreenshotToolbarItem, isHovered: Bool) {
-        if isHovered {
-            hoveredToolbarItem = item
-        } else if hoveredToolbarItem == item {
-            hoveredToolbarItem = nil
-        }
+    private func updateToolbarHover(at location: CGPoint) {
+        isHoveringToolbar = lockedSelectionRect != nil
+            && (dragStart == nil || isIgnoringCurrentDrag)
+            && toolbarBounds.contains(location)
+        hoveredToolbarItem = isHoveringToolbar
+            ? toolbarItemBounds.first(where: { $0.value.contains(location) })?.key
+            : nil
     }
 
     @ViewBuilder
@@ -387,18 +400,22 @@ struct ScreenshotSelectionView: View {
         case .active(let location):
             activate()
             mouseLocation = location
+            updateToolbarHover(at: location)
             if copiedColorHex != nil {
                 copiedColorHex = nil
             }
             currentCursorKind.apply()
         case .ended:
             mouseLocation = nil
+            isHoveringToolbar = false
+            hoveredToolbarItem = nil
             ScreenshotCursorKind.arrow.apply()
         }
     }
 
     private func handleTap(at location: CGPoint) {
         guard
+            !isHoveringToolbar,
             annotationMode == .text,
             let lockedSelectionRect,
             lockedSelectionRect.contains(location)
@@ -431,7 +448,9 @@ struct ScreenshotSelectionView: View {
 
             commitPendingText()
 
-            if let lockedSelectionRect, let resizeHandle = resizeHandle(at: start, in: lockedSelectionRect) {
+            if lockedSelectionRect != nil, toolbarBounds.contains(start) {
+                isIgnoringCurrentDrag = true
+            } else if let lockedSelectionRect, let resizeHandle = resizeHandle(at: start, in: lockedSelectionRect) {
                 resizingSelection = resizeHandle
                 resizingSelectionStartRect = lockedSelectionRect
                 movingSelectionStartRect = nil
@@ -480,12 +499,12 @@ struct ScreenshotSelectionView: View {
             annotationDragCurrent = clampedPoint(location, in: lockedSelectionRect)
             ScreenshotCursorKind.crosshair.apply()
         } else if let resizingSelection, let resizingSelectionStartRect {
-            lockedSelectionRect = resizedRect(
+            updateResizedSelection(resizedRect(
                 resizingSelectionStartRect,
                 handle: resizingSelection,
                 to: location,
                 in: size
-            )
+            ))
             resizingSelection.cursorKind.apply()
         } else if let movingSelectionStartRect {
             let proposedRect = movingSelectionStartRect.offsetBy(
@@ -542,12 +561,12 @@ struct ScreenshotSelectionView: View {
         }
 
         if let resizingSelection, let resizingSelectionStartRect {
-            lockedSelectionRect = resizedRect(
+            updateResizedSelection(resizedRect(
                 resizingSelectionStartRect,
                 handle: resizingSelection,
                 to: location,
                 in: size
-            )
+            ))
             resizingSelection.cursorKind.apply()
             return
         }
@@ -798,6 +817,15 @@ struct ScreenshotSelectionView: View {
         )
     }
 
+    private func updateResizedSelection(_ rect: CGRect) {
+        if let previousRect = lockedSelectionRect, previousRect.origin != rect.origin {
+            annotations = annotations.map {
+                $0.rebased(from: previousRect.origin, to: rect.origin)
+            }
+        }
+        lockedSelectionRect = rect
+    }
+
     private func resizedRect(
         _ rect: CGRect,
         handle: SelectionResizeHandle,
@@ -965,7 +993,7 @@ private struct ScreenshotToolbarIconButtonStyle: ButtonStyle {
     }
 }
 
-private enum ScreenshotToolbarItem: Equatable {
+private enum ScreenshotToolbarItem: Hashable {
     case close
     case annotate
     case text
