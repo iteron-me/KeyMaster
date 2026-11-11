@@ -109,9 +109,7 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate, NSWin
     }
 
     private func showConfigurationMenu() {
-        guard let event = NSApp.currentEvent,
-              let button = statusItem?.button
-        else {
+        guard let button = statusItem?.button else {
             return
         }
 
@@ -119,16 +117,32 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate, NSWin
 
         let menu = NSMenu()
         menu.autoenablesItems = false
+        menu.appearance = NSAppearance(named: .aqua)
 
-        let launchAtLoginItem = NSMenuItem(
-            title: "Launch at Login",
-            action: #selector(toggleLaunchAtLogin),
+        let primaryToolIDs = [CalendarTodoTool().id, PomodoroTool().id]
+        for id in primaryToolIDs {
+            if let tool = ToolRegistry.shared.tool(for: id) {
+                menu.addItem(makeToolMenuItem(for: tool))
+            }
+        }
+
+        let moreToolsMenu = NSMenu(title: "More Tools")
+        moreToolsMenu.autoenablesItems = false
+        moreToolsMenu.appearance = menu.appearance
+        for tool in ToolRegistry.shared.tools where !primaryToolIDs.contains(tool.id) {
+            moreToolsMenu.addItem(makeToolMenuItem(for: tool))
+        }
+        let moreToolsItem = NSMenuItem(
+            title: moreToolsMenu.title,
+            action: nil,
             keyEquivalent: ""
         )
-        launchAtLoginItem.target = self
-        launchAtLoginItem.isEnabled = true
-        launchAtLoginItem.state = launchAtLoginMenuItemState
-        menu.addItem(launchAtLoginItem)
+        moreToolsItem.image = NSImage(
+            systemSymbolName: "wrench.and.screwdriver",
+            accessibilityDescription: moreToolsMenu.title
+        )
+        moreToolsItem.submenu = moreToolsMenu
+        menu.addItem(moreToolsItem)
         menu.addItem(.separator())
 
         let windowManagementItem = NSMenuItem(
@@ -142,8 +156,21 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate, NSWin
         )
         windowManagementItem.target = self
         windowManagementItem.isEnabled = true
-        menu.addItem(windowManagementItem)
-        menu.addItem(.separator())
+        moreToolsMenu.addItem(windowManagementItem)
+
+        let settingsMenu = NSMenu(title: "Settings")
+        settingsMenu.autoenablesItems = false
+        settingsMenu.appearance = menu.appearance
+
+        let launchAtLoginItem = NSMenuItem(
+            title: "Launch at Login",
+            action: #selector(toggleLaunchAtLogin),
+            keyEquivalent: ""
+        )
+        launchAtLoginItem.target = self
+        launchAtLoginItem.state = launchAtLoginMenuItemState
+        settingsMenu.addItem(launchAtLoginItem)
+        settingsMenu.addItem(.separator())
 
         let importItem = NSMenuItem(
             title: "Import Configuration...",
@@ -156,7 +183,7 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate, NSWin
         )
         importItem.target = self
         importItem.isEnabled = true
-        menu.addItem(importItem)
+        settingsMenu.addItem(importItem)
 
         let exportItem = NSMenuItem(
             title: "Export Configuration...",
@@ -169,7 +196,19 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate, NSWin
         )
         exportItem.target = self
         exportItem.isEnabled = true
-        menu.addItem(exportItem)
+        settingsMenu.addItem(exportItem)
+
+        let settingsItem = NSMenuItem(
+            title: settingsMenu.title,
+            action: nil,
+            keyEquivalent: ""
+        )
+        settingsItem.image = NSImage(
+            systemSymbolName: "gearshape",
+            accessibilityDescription: settingsMenu.title
+        )
+        settingsItem.submenu = settingsMenu
+        menu.addItem(settingsItem)
 
         menu.addItem(.separator())
         let quitItem = NSMenuItem(
@@ -180,7 +219,54 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate, NSWin
         quitItem.target = NSApp
         menu.addItem(quitItem)
 
-        NSMenu.popUpContextMenu(menu, with: event, for: button)
+        let menuOrigin = NSPoint(
+            x: button.bounds.minX,
+            y: button.isFlipped ? button.bounds.maxY + 6 : button.bounds.minY - 6
+        )
+        menu.popUp(positioning: nil, at: menuOrigin, in: button)
+    }
+
+    private func makeToolMenuItem(for tool: any KeyMasterTool) -> NSMenuItem {
+        let shortcuts = Set(appState.rules.compactMap { rule -> String? in
+            guard rule.isEnabled,
+                  case .runTool(let invocation) = rule.action,
+                  invocation.toolID == tool.id
+            else {
+                return nil
+            }
+
+            return rule.trigger.displayTitle
+        }).sorted()
+        let item = NSMenuItem(
+            title: tool.title,
+            action: #selector(runToolFromMenu(_:)),
+            keyEquivalent: ""
+        )
+        item.image = NSImage(
+            systemSymbolName: tool.systemImage,
+            accessibilityDescription: tool.title
+        )
+        item.toolTip = shortcuts.isEmpty
+            ? tool.subtitle
+            : "\(tool.subtitle)\nShortcuts: \(shortcuts.joined(separator: ", "))"
+        item.representedObject = tool.defaultInvocation
+        item.target = self
+        return item
+    }
+
+    @objc
+    private func runToolFromMenu(_ sender: NSMenuItem) {
+        guard let invocation = sender.representedObject as? ToolInvocation else {
+            return
+        }
+
+        Task {
+            do {
+                try await ToolRegistry.shared.run(invocation)
+            } catch {
+                showErrorAlert(title: "Unable to Run Tool", error: error)
+            }
+        }
     }
 
     @objc
