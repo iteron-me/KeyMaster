@@ -2,8 +2,8 @@ import Foundation
 
 struct ApplicationCommandPaletteTool: KeyMasterTool {
     let id = "app.commands"
-    let title = "App Commands"
-    let subtitle = "Search the current app's menu commands"
+    var title: String { L10n.string("App Commands") }
+    var subtitle: String { L10n.string("Search the current app's menu commands") }
     let systemImage = "command.square"
 
     var defaultInvocation: ToolInvocation {

@@ -32,7 +32,7 @@ struct PomodoroControlPanelView: View {
         .padding(.top, 12)
         .padding(.bottom, 16)
         .frame(width: 220, height: 140)
-        .liquidGlassPanel(
+        .frostedGlassPanel(
             cornerRadius: 18,
             tint: phaseTint.opacity(0.12),
             isElevated: false,
@@ -69,7 +69,7 @@ struct PomodoroControlPanelView: View {
                 .foregroundStyle(phaseTint)
                 .frame(width: 16, height: 16)
 
-            Text(timer.mode == .paused ? "Paused" : timer.phaseTitle)
+            Text(timer.mode == .paused ? L10n.string("Paused") : timer.phaseTitle)
                 .font(.system(size: 12, weight: .semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
@@ -83,7 +83,7 @@ struct PomodoroControlPanelView: View {
             }
             .keyboardShortcut(.cancelAction)
             .buttonStyle(PomodoroIconButtonStyle(tint: .secondary, isProminent: false))
-            .help("Close (Esc)")
+            .help(L10n.string("Close (Esc)"))
             .onHover { updateHover(.close, isHovered: $0) }
         }
     }
@@ -127,7 +127,7 @@ struct PomodoroControlPanelView: View {
                 }
                 .keyboardShortcut("n", modifiers: [])
                 .buttonStyle(PomodoroIconButtonStyle(tint: .blue, isProminent: false))
-                .help("Skip (N)")
+                .help(L10n.string("Skip (N)"))
                 .onHover { updateHover(.skip, isHovered: $0) }
 
                 Button {
@@ -139,7 +139,7 @@ struct PomodoroControlPanelView: View {
                 }
                 .keyboardShortcut("s", modifiers: [])
                 .buttonStyle(PomodoroIconButtonStyle(tint: .red, isProminent: false))
-                .help("Stop (S)")
+                .help(L10n.string("Stop (S)"))
                 .onHover { updateHover(.stop, isHovered: $0) }
             }
         }
@@ -157,13 +157,13 @@ struct PomodoroControlPanelView: View {
     private func tooltipTitle(for control: PomodoroControlHint) -> String? {
         switch control {
         case .close:
-            "Close (Esc)"
+            L10n.string("Close (Esc)")
         case .primary:
             "\(timer.primaryActionTitle) (Space)"
         case .skip:
-            timer.mode == .idle ? nil : "Skip (N)"
+            timer.mode == .idle ? nil : L10n.string("Skip (N)")
         case .stop:
-            timer.mode == .idle ? nil : "Stop (S)"
+            timer.mode == .idle ? nil : L10n.string("Stop (S)")
         }
     }
 

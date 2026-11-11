@@ -78,7 +78,7 @@ final class ScreenshotOverlayController {
                 }
             )
 
-            let controller = NSHostingController(rootView: view)
+            let controller = NSHostingController(rootView: view.appLanguage())
             controller.view.frame = NSRect(origin: .zero, size: target.screen.frame.size)
             controller.view.wantsLayer = true
 
@@ -163,7 +163,7 @@ final class ScreenshotOverlayController {
             closeSelection()
         } catch {
             assertionFailure("Failed to capture screenshot: \(error)")
-            showScreenshotFailureAlert(title: "截图保存失败", error: error)
+            showScreenshotFailureAlert(title: L10n.string("Screenshot Failed"), error: error)
         }
     }
 
@@ -185,7 +185,7 @@ final class ScreenshotOverlayController {
             closeSelection()
         } catch {
             assertionFailure("Failed to pin screenshot: \(error)")
-            showScreenshotFailureAlert(title: "贴图失败", error: error)
+            showScreenshotFailureAlert(title: L10n.string("Unable to Pin Screenshot"), error: error)
         }
     }
 
@@ -196,7 +196,7 @@ final class ScreenshotOverlayController {
         alert.alertStyle = .warning
         alert.messageText = title
         alert.informativeText = error.localizedDescription
-        alert.addButton(withTitle: "好")
+        alert.addButton(withTitle: L10n.string("OK"))
         alert.window.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
         alert.runModal()
     }

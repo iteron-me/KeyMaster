@@ -54,7 +54,7 @@ final class PomodoroPanelController: NSObject, NSWindowDelegate {
             }
         )
 
-        let controller = NSHostingController(rootView: AnyView(content))
+        let controller = NSHostingController(rootView: AnyView(content.appLanguage()))
         controller.view.frame = NSRect(origin: .zero, size: Self.contentSize)
         controller.view.autoresizingMask = [.width, .height]
         controller.view.wantsLayer = true

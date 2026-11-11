@@ -3,8 +3,8 @@ import SwiftUI
 
 struct CalendarTodoTool: KeyMasterTool {
     let id = "calendar.todo"
-    let title = "Calendar Todo"
-    let subtitle = "Plan tasks by day"
+    var title: String { L10n.string("Calendar Todo") }
+    var subtitle: String { L10n.string("Plan tasks by day") }
     let systemImage = "calendar"
 
     var defaultInvocation: ToolInvocation {
@@ -43,7 +43,7 @@ final class CalendarTodoWindowController: NSObject, NSWindowDelegate {
 
     private func makeWindow() -> NSWindow {
         let content = CalendarTodoView(store: store, state: viewState)
-        let controller = NSHostingController(rootView: AnyView(content))
+        let controller = NSHostingController(rootView: AnyView(content.appLanguage()))
         controller.view.frame = NSRect(origin: .zero, size: Self.initialSize)
         controller.view.autoresizingMask = [.width, .height]
 
@@ -53,7 +53,7 @@ final class CalendarTodoWindowController: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        window.title = "Calendar Todo"
+        window.title = L10n.string("Calendar Todo")
         window.minSize = Self.minimumSize
         window.isReleasedWhenClosed = false
         window.delegate = self

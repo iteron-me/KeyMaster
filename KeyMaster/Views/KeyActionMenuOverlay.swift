@@ -31,7 +31,7 @@ struct KeyActionMenuContent: View {
         }
         .frame(
             width: ActionMenuMetrics.contentWidth(hasSubmenu: true),
-            height: ActionMenuMetrics.maxHeight(toolCount: ToolRegistry.shared.tools.count),
+            height: ActionMenuMetrics.maxHeight(toolCount: ToolRegistry.shared.tools.count + 1),
             alignment: .topLeading
         )
         .padding(ActionMenuMetrics.contentPadding)
@@ -43,8 +43,11 @@ struct KeyActionMenuContent: View {
             if !appState.activeModifiers.isEmpty {
                 editingModifiers = appState.activeModifiers
             } else {
-                editingModifiers = [.control]
+                let existingRule = appState.rule(for: key, modifiers: [.control])
+                    ?? appState.rules(for: key).first
+                editingModifiers = existingRule?.trigger.modifiers ?? [.control]
             }
+            activeKind = appState.rule(for: key, modifiers: editingModifiers)?.action.kind
         }
     }
 
@@ -94,11 +97,6 @@ private struct ActionKindMenu: View {
             )
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            .onHover { isHovering in
-                if isHovering {
-                    activeKind = nil
-                }
-            }
 
             Divider()
 
@@ -107,11 +105,6 @@ private struct ActionKindMenu: View {
                     kind: kind,
                     isActive: activeKind == kind,
                     submenuPlacementEdge: submenuPlacementEdge,
-                    hover: { isHovering in
-                        if isHovering {
-                            activeKind = kind
-                        }
-                    },
                     select: {
                         activeKind = kind
                     }
@@ -125,7 +118,7 @@ private struct ActionKindMenu: View {
                     appState.deleteRule(for: key, modifiers: modifiers)
                     close()
                 } label: {
-                    Label("Remove", systemImage: "trash")
+                    Label(L10n.string("Remove"), systemImage: "trash")
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .buttonStyle(.plain)
@@ -141,10 +134,6 @@ private struct ActionKindMenu: View {
                 }
                 .onHover { isHovering in
                     isRemoveHovered = isHovering
-
-                    if isHovering {
-                        activeKind = nil
-                    }
                 }
             }
         }
@@ -255,7 +244,7 @@ private struct BindingSummaryCapsule: View {
             return "\(trigger.displayTitle) -> \(action.displayTitle)"
         }
 
-        return "\(trigger.displayTitle) -> No action"
+        return L10n.string("\(trigger.displayTitle) -> No action")
     }
 }
 
@@ -315,7 +304,7 @@ private struct BindingActionSummary: View {
                 .foregroundStyle(isSelected ? .white : ActionKind.command.tint)
                 .frame(width: 13, height: 13)
 
-            Text(invocation.displayName)
+            Text(invocation.localizedDisplayName)
                 .font(.system(size: 11, weight: .bold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.78)
@@ -449,9 +438,10 @@ private struct ActionKindIcon: View {
     let kind: ActionKind
     let color: Color
     let size: CGFloat
+    var systemImage: String? = nil
 
     var body: some View {
-        Image(systemName: kind.systemImage)
+        Image(systemName: systemImage ?? kind.systemImage)
             .font(.system(size: symbolSize, weight: .semibold))
             .symbolVariant(.fill)
             .symbolRenderingMode(.monochrome)
@@ -469,14 +459,9 @@ private struct ActionMenuKindRow: View {
     let kind: ActionKind
     let isActive: Bool
     let submenuPlacementEdge: NSRectEdge
-    let hover: (Bool) -> Void
     let select: () -> Void
 
     @State private var isHovered = false
-
-    private var isHighlighted: Bool {
-        isHovered || isActive
-    }
 
     var body: some View {
         Button {
@@ -488,13 +473,12 @@ private struct ActionMenuKindRow: View {
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
         .onHover { hovering in
-            guard hovering != isHovered else {
-                return
-            }
-
             isHovered = hovering
-            hover(hovering)
+            if hovering, !isActive {
+                select()
+            }
         }
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 
     private var rowLabel: some View {
@@ -505,8 +489,9 @@ private struct ActionMenuKindRow: View {
 
             ActionKindIcon(
                 kind: kind,
-                color: isHighlighted ? .white : kind.tint,
-                size: 18
+                color: isActive ? .white : kind.tint,
+                size: 18,
+                systemImage: kind == .command ? "wrench.and.screwdriver" : nil
             )
 
             Text(kind.title)
@@ -518,14 +503,17 @@ private struct ActionMenuKindRow: View {
                 submenuChevron
             }
         }
-        .foregroundStyle(isHighlighted ? .white : .primary)
+        .foregroundStyle(isActive ? .white : .primary)
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity, minHeight: 30, maxHeight: 30, alignment: .leading)
         .contentShape(Rectangle())
         .background {
-            if isHighlighted {
+            if isActive {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(Color.accentColor)
+            } else if isHovered {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.primary.opacity(0.06))
             }
         }
     }
@@ -533,7 +521,7 @@ private struct ActionMenuKindRow: View {
     private var submenuChevron: some View {
         Image(systemName: submenuChevronName)
             .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(isHighlighted ? .white.opacity(0.85) : .secondary)
+            .foregroundStyle(isActive ? .white.opacity(0.85) : .secondary)
             .frame(width: 10)
     }
 
@@ -564,9 +552,9 @@ private struct ActionKindSubmenu: View {
                 )
             case .url:
                 HistoryActionPicker(
-                    emptyTitle: "No Website History",
-                    addTitle: "New Website",
-                    valuePlaceholder: "URL",
+                    emptyTitle: L10n.string("No Website History"),
+                    addTitle: L10n.string("New Website"),
+                    valuePlaceholder: L10n.string("URL"),
                     initialValue: "https://",
                     iconName: ActionKind.url.systemImage,
                     tint: .green,
@@ -615,7 +603,7 @@ private struct ActionKindSubmenu: View {
 
     private var commandRows: [HistoryActionMenuRow] {
         let selectedItem = currentRule?.action.selectedCommandItem
-        let historyRows = appState.actionHistory.commandItems
+        return appState.actionHistory.commandItems
             .map { item in
                 HistoryActionMenuRow(
                     id: "history|\(item.id)",
@@ -630,19 +618,6 @@ private struct ActionKindSubmenu: View {
                     }
                 )
             }
-
-        return [
-            HistoryActionMenuRow(
-                id: "preset|lockScreen",
-                title: KeyAction.lockScreenDisplayTitle,
-                subtitle: KeyAction.lockScreenPresetSubtitle,
-                isSelected: currentRule?.action == .lockScreen || selectedItem?.isLegacyLockScreenPreset == true,
-                select: {
-                    saveLockScreen()
-                },
-                delete: nil
-            )
-        ] + historyRows
     }
 
     private var toolRows: [BuiltInToolMenuRow] {
@@ -657,7 +632,17 @@ private struct ActionKindSubmenu: View {
                     save(toolInvocation: tool.defaultInvocation)
                 }
             )
-        }
+        } + [
+            BuiltInToolMenuRow(
+                id: "preset|lockScreen",
+                title: KeyAction.lockScreenDisplayTitle,
+                subtitle: nil,
+                systemImage: "lock.fill",
+                isSelected: currentRule?.action == .lockScreen
+                    || currentRule?.action.selectedCommandItem?.isLegacyLockScreenPreset == true,
+                select: saveLockScreen
+            )
+        ]
     }
 
     private func save(app: InstalledApp) {
@@ -707,13 +692,13 @@ private struct AppActionPicker: View {
 
     var body: some View {
         VStack(spacing: 7) {
-            TextField("Search apps", text: $query)
+            TextField(L10n.string("Search apps"), text: $query)
                 .textFieldStyle(.roundedBorder)
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if matchingApps.isEmpty {
-                        ActionMenuEmptyState(title: appState.installedApps.isEmpty ? "Loading Apps..." : "No Apps Found")
+                        ActionMenuEmptyState(title: appState.installedApps.isEmpty ? L10n.string("Loading Apps...") : L10n.string("No Apps Found"))
                     } else {
                         ForEach(matchingApps) { app in
                             AppActionRow(
@@ -797,20 +782,20 @@ private struct KeyMappingPicker: View {
             Button {
                 toggleCapture()
             } label: {
-                Label(isCapturing ? "Press Target Keys" : "Record Target", systemImage: "record.circle")
+                Label(isCapturing ? L10n.string("Press Target Keys") : L10n.string("Record Target"), systemImage: "record.circle")
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .buttonStyle(ActionMenuPlainButtonStyle(tint: .purple))
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("Target")
+                Text(L10n.string("Target"))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
 
                 HStack(spacing: 8) {
                     ActionKindIcon(kind: .mapping, color: .purple, size: 18)
 
-                    Text(currentKeyStroke?.displayTitle ?? "No target key")
+                    Text(currentKeyStroke?.displayTitle ?? L10n.string("No target key"))
                         .font(.system(size: 13, weight: .medium))
                         .lineLimit(1)
 
@@ -844,7 +829,7 @@ private struct KeyMappingPicker: View {
                         select(currentKeyStroke)
                     }
                 } label: {
-                    Label("Save", systemImage: "checkmark")
+                    Label(L10n.string("Save"), systemImage: "checkmark")
                         .frame(width: 68)
                 }
                 .buttonStyle(ActionMenuFormButtonStyle(tint: .purple, role: .primary))
@@ -915,7 +900,7 @@ private struct CompactTargetKeyboard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(modifiers.isEmpty ? "Click a target key" : "\(modifiers.displaySymbols) + click")
+            Text(modifiers.isEmpty ? L10n.string("Click a target key") : L10n.string("\(modifiers.displaySymbols) + click"))
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -959,7 +944,7 @@ private struct HistoryActionMenuRow: Identifiable {
 private struct BuiltInToolMenuRow: Identifiable {
     let id: String
     let title: String
-    let subtitle: String
+    let subtitle: String?
     let systemImage: String
     let isSelected: Bool
     let select: () -> Void
@@ -977,9 +962,9 @@ private struct CommandActionPicker: View {
             }
 
             HistoryActionPicker(
-                emptyTitle: "No Command History",
-                addTitle: "New Command",
-                valuePlaceholder: "Command",
+                emptyTitle: L10n.string("No Command History"),
+                addTitle: L10n.string("New Command"),
+                valuePlaceholder: L10n.string("Command"),
                 iconName: ActionKind.command.systemImage,
                 tint: .orange,
                 rows: commandRows,
@@ -1004,7 +989,7 @@ private struct CommandActionPicker: View {
 
     private var toolList: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text("Built-in Tools")
+            Text(L10n.string("Built-in Tools"))
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
@@ -1021,7 +1006,7 @@ private struct CommandActionPicker: View {
                         select: row.select,
                         delete: nil
                     )
-                    .help(row.subtitle)
+                    .help(row.subtitle ?? row.title)
                 }
             }
             .padding(.vertical, 2)
@@ -1162,7 +1147,7 @@ private struct HistoryActionPicker: View {
                 Spacer()
             }
 
-            TextField("Name", text: $name)
+            TextField(L10n.string("Name"), text: $name)
                 .textFieldStyle(.roundedBorder)
                 .focused($focusedAddField, equals: .name)
                 .onSubmit {
@@ -1182,7 +1167,7 @@ private struct HistoryActionPicker: View {
                 Button {
                     hideAddPanel()
                 } label: {
-                    Text("Cancel")
+                    Text(L10n.string("Cancel"))
                         .frame(width: 58)
                 }
                 .buttonStyle(ActionMenuFormButtonStyle(tint: tint, role: .secondary))
@@ -1190,7 +1175,7 @@ private struct HistoryActionPicker: View {
                 Button {
                     submitNewItem()
                 } label: {
-                    Label("Add", systemImage: "checkmark")
+                    Label(L10n.string("Add"), systemImage: "checkmark")
                         .frame(width: 58)
                 }
                 .buttonStyle(ActionMenuFormButtonStyle(tint: tint, role: .primary))
@@ -1291,7 +1276,7 @@ private struct ActionMenuRow: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(isHovering ? .white : .secondary)
-                    .help("Delete from history")
+                    .help(L10n.string("Delete from history"))
                 } else if isSelected {
                     Image(systemName: "checkmark")
                         .font(.system(size: 11, weight: .semibold))
@@ -1444,7 +1429,11 @@ private struct ActionMenuSurfaceModifier: ViewModifier {
             .background {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(.regularMaterial)
-                    .shadow(color: .black.opacity(0.16), radius: 18, y: 8)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(.white.opacity(0.18))
+                    }
+                    .shadow(color: .black.opacity(0.12), radius: 18, y: 8)
                     .allowsHitTesting(false)
             }
             .overlay {

@@ -126,7 +126,7 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate, NSWin
             }
         }
 
-        let moreToolsMenu = NSMenu(title: "More Tools")
+        let moreToolsMenu = NSMenu(title: L10n.string("More Tools"))
         moreToolsMenu.autoenablesItems = false
         moreToolsMenu.appearance = menu.appearance
         for tool in ToolRegistry.shared.tools where !primaryToolIDs.contains(tool.id) {
@@ -146,24 +146,24 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate, NSWin
         menu.addItem(.separator())
 
         let windowManagementItem = NSMenuItem(
-            title: "Window Management...",
+            title: L10n.string("Window Management..."),
             action: #selector(showWindowManagement),
             keyEquivalent: ""
         )
         windowManagementItem.image = NSImage(
             systemSymbolName: "rectangle.split.2x1",
-            accessibilityDescription: "Window Management"
+            accessibilityDescription: L10n.string("Window Management")
         )
         windowManagementItem.target = self
         windowManagementItem.isEnabled = true
         moreToolsMenu.addItem(windowManagementItem)
 
-        let settingsMenu = NSMenu(title: "Settings")
+        let settingsMenu = NSMenu(title: L10n.string("Settings"))
         settingsMenu.autoenablesItems = false
         settingsMenu.appearance = menu.appearance
 
         let launchAtLoginItem = NSMenuItem(
-            title: "Launch at Login",
+            title: L10n.string("Launch at Login"),
             action: #selector(toggleLaunchAtLogin),
             keyEquivalent: ""
         )
@@ -172,27 +172,45 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate, NSWin
         settingsMenu.addItem(launchAtLoginItem)
         settingsMenu.addItem(.separator())
 
+        let languageMenu = NSMenu(title: L10n.string("Language"))
+        languageMenu.appearance = menu.appearance
+        for language in AppLanguage.allCases {
+            let item = NSMenuItem(
+                title: language.title,
+                action: #selector(selectLanguage(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = language.rawValue
+            item.state = LanguageSettings.shared.language == language ? .on : .off
+            languageMenu.addItem(item)
+        }
+        let languageItem = NSMenuItem(title: languageMenu.title, action: nil, keyEquivalent: "")
+        languageItem.submenu = languageMenu
+        settingsMenu.addItem(languageItem)
+        settingsMenu.addItem(.separator())
+
         let importItem = NSMenuItem(
-            title: "Import Configuration...",
+            title: L10n.string("Import Configuration..."),
             action: #selector(importConfiguration),
             keyEquivalent: ""
         )
         importItem.image = NSImage(
             systemSymbolName: "square.and.arrow.down",
-            accessibilityDescription: "Import Configuration"
+            accessibilityDescription: L10n.string("Import Configuration")
         )
         importItem.target = self
         importItem.isEnabled = true
         settingsMenu.addItem(importItem)
 
         let exportItem = NSMenuItem(
-            title: "Export Configuration...",
+            title: L10n.string("Export Configuration..."),
             action: #selector(exportConfiguration),
             keyEquivalent: ""
         )
         exportItem.image = NSImage(
             systemSymbolName: "square.and.arrow.up",
-            accessibilityDescription: "Export Configuration"
+            accessibilityDescription: L10n.string("Export Configuration")
         )
         exportItem.target = self
         exportItem.isEnabled = true
@@ -212,7 +230,7 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate, NSWin
 
         menu.addItem(.separator())
         let quitItem = NSMenuItem(
-            title: "Quit KeyMaster",
+            title: L10n.string("Quit KeyMaster"),
             action: #selector(NSApplication.terminate(_:)),
             keyEquivalent: "q"
         )
@@ -248,10 +266,29 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate, NSWin
         )
         item.toolTip = shortcuts.isEmpty
             ? tool.subtitle
-            : "\(tool.subtitle)\nShortcuts: \(shortcuts.joined(separator: ", "))"
+            : tool.subtitle + "\n" + L10n.string("Shortcuts: \(shortcuts.joined(separator: ", "))")
         item.representedObject = tool.defaultInvocation
         item.target = self
         return item
+    }
+
+    @objc
+    private func selectLanguage(_ sender: NSMenuItem) {
+        guard let value = sender.representedObject as? String,
+              let language = AppLanguage(rawValue: value) else {
+            return
+        }
+
+        let previousBundle = L10n.bundle(for: LanguageSettings.shared.language)
+        LanguageSettings.shared.language = language
+        for window in NSApp.windows {
+            if window.title == previousBundle.localizedString(forKey: "Calendar Todo", value: nil, table: nil) {
+                window.title = L10n.string("Calendar Todo")
+            } else if window.title == previousBundle.localizedString(forKey: "Window Management", value: nil, table: nil) {
+                window.title = L10n.string("Window Management")
+            }
+        }
+        updateStatusItemState()
     }
 
     @objc
@@ -264,7 +301,7 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate, NSWin
             do {
                 try await ToolRegistry.shared.run(invocation)
             } catch {
-                showErrorAlert(title: "Unable to Run Tool", error: error)
+                showErrorAlert(title: L10n.string("Unable to Run Tool"), error: error)
             }
         }
     }
@@ -303,7 +340,7 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate, NSWin
                 try service.register()
             }
         } catch {
-            showErrorAlert(title: "Unable to Update Launch at Login", error: error)
+            showErrorAlert(title: L10n.string("Unable to Update Launch at Login"), error: error)
         }
     }
 
@@ -312,8 +349,8 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate, NSWin
         NSApp.activate(ignoringOtherApps: true)
 
         let panel = NSSavePanel()
-        panel.title = "Export KeyMaster Configuration"
-        panel.message = "The exported file contains all shortcuts, URLs, commands, and action history."
+        panel.title = L10n.string("Export KeyMaster Configuration")
+        panel.message = L10n.string("The exported file contains all shortcuts, URLs, commands, and action history.")
         panel.nameFieldStringValue = ConfigurationArchiveService.defaultBaseFileName()
         panel.allowedContentTypes = [Self.configurationContentType]
         panel.canCreateDirectories = true
@@ -329,11 +366,11 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate, NSWin
                 to: url
             )
             showInformationAlert(
-                title: "Configuration Exported",
-                message: "Your complete KeyMaster configuration was saved to \(url.lastPathComponent)."
+                title: L10n.string("Configuration Exported"),
+                message: L10n.string("Your complete KeyMaster configuration was saved to \(url.lastPathComponent).")
             )
         } catch {
-            showErrorAlert(title: "Export Failed", error: error)
+            showErrorAlert(title: L10n.string("Export Failed"), error: error)
         }
     }
 
@@ -342,8 +379,8 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate, NSWin
         NSApp.activate(ignoringOtherApps: true)
 
         let panel = NSOpenPanel()
-        panel.title = "Import KeyMaster Configuration"
-        panel.message = "Choose a KeyMaster configuration file to replace the current configuration."
+        panel.title = L10n.string("Import KeyMaster Configuration")
+        panel.message = L10n.string("Choose a KeyMaster configuration file to replace the current configuration.")
         panel.allowedContentTypes = Self.configurationImportContentTypes
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
@@ -362,21 +399,21 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate, NSWin
 
             try appState.replaceConfiguration(with: configuration)
             showInformationAlert(
-                title: "Configuration Imported",
-                message: "Imported \(configuration.rules.count) shortcut rules and \(historyItemCount(in: configuration)) history items."
+                title: L10n.string("Configuration Imported"),
+                message: L10n.string("Imported \(configuration.rules.count) shortcut rules and \(historyItemCount(in: configuration)) history items.")
             )
         } catch {
-            showErrorAlert(title: "Import Failed", error: error)
+            showErrorAlert(title: L10n.string("Import Failed"), error: error)
         }
     }
 
     private func confirmConfigurationReplacement(_ configuration: KeyMasterConfiguration) -> Bool {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Replace Current Configuration?"
-        alert.informativeText = "This will replace all current shortcut rules and action history with \(configuration.rules.count) rules and \(historyItemCount(in: configuration)) history items from the selected file."
-        alert.addButton(withTitle: "Replace Configuration")
-        alert.addButton(withTitle: "Cancel")
+        alert.messageText = L10n.string("Replace Current Configuration?")
+        alert.informativeText = L10n.string("This will replace all current shortcut rules and action history with \(configuration.rules.count) rules and \(historyItemCount(in: configuration)) history items from the selected file.")
+        alert.addButton(withTitle: L10n.string("Replace Configuration"))
+        alert.addButton(withTitle: L10n.string("Cancel"))
         return alert.runModal() == .alertFirstButtonReturn
     }
 
@@ -390,7 +427,7 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate, NSWin
         alert.alertStyle = .informational
         alert.messageText = title
         alert.informativeText = message
-        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: L10n.string("OK"))
         alert.runModal()
     }
 
@@ -399,7 +436,7 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate, NSWin
         alert.alertStyle = .critical
         alert.messageText = title
         alert.informativeText = error.localizedDescription
-        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: L10n.string("OK"))
         alert.runModal()
     }
 
@@ -422,7 +459,7 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate, NSWin
         let content = KeyMasterPanelView()
             .environmentObject(appState)
 
-        let controller = NSHostingController(rootView: AnyView(content))
+        let controller = NSHostingController(rootView: AnyView(content.appLanguage()))
         controller.view.frame = NSRect(origin: .zero, size: Self.panelSize)
         controller.view.autoresizingMask = [.width, .height]
         controller.view.wantsLayer = true

@@ -37,10 +37,10 @@ struct KeyboardLayoutView: View {
     private var permissionOverlay: some View {
         if !appState.permissionStatus.canRunShortcutEngine {
             ZStack {
-                RoundedRectangle(cornerRadius: LiquidGlassStyle.panelRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: FrostedGlassStyle.panelRadius, style: .continuous)
                     .fill(.ultraThinMaterial)
                     .overlay(
-                        RoundedRectangle(cornerRadius: LiquidGlassStyle.panelRadius, style: .continuous)
+                        RoundedRectangle(cornerRadius: FrostedGlassStyle.panelRadius, style: .continuous)
                             .fill(Color.black.opacity(0.18))
                     )
 
@@ -50,26 +50,26 @@ struct KeyboardLayoutView: View {
                             .font(.system(size: 28, weight: .medium))
                             .symbolRenderingMode(.hierarchical)
 
-                        Text("Permissions Required")
+                        Text(L10n.string("Permissions Required"))
                             .font(.system(size: 17, weight: .semibold))
 
-                        Text("KeyMaster needs both permissions to handle global shortcuts.")
+                        Text(L10n.string("KeyMaster needs both permissions to handle global shortcuts."))
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     }
 
                     VStack(spacing: 10) {
                         PermissionRequirementRow(
-                            title: "Accessibility",
-                            detail: "Allows KeyMaster to intercept configured shortcuts.",
+                            title: L10n.string("Accessibility"),
+                            detail: L10n.string("Allows KeyMaster to intercept configured shortcuts."),
                             systemImage: "accessibility",
                             isGranted: appState.permissionStatus.isAccessibilityTrusted,
                             grantAction: appState.requestAccessibilityPermission
                         )
 
                         PermissionRequirementRow(
-                            title: "Input Monitoring",
-                            detail: "Allows KeyMaster to detect global keyboard input.",
+                            title: L10n.string("Input Monitoring"),
+                            detail: L10n.string("Allows KeyMaster to detect global keyboard input."),
                             systemImage: "keyboard.badge.eye",
                             isGranted: appState.permissionStatus.canListenToEvents,
                             grantAction: appState.requestInputMonitoringPermission
@@ -349,18 +349,18 @@ private struct PermissionRequirementRow: View {
             Spacer(minLength: 12)
 
             if isGranted {
-                Label("Granted", systemImage: "checkmark.circle.fill")
+                Label(L10n.string("Granted"), systemImage: "checkmark.circle.fill")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.green)
                     .frame(width: 104, alignment: .center)
-                    .accessibilityLabel("\(title) permission granted")
+                    .accessibilityLabel(L10n.string("\(title) permission granted"))
             } else {
-                Button("Grant", action: grantAction)
+                Button(L10n.string("Grant"), action: grantAction)
                     .font(.system(size: 12, weight: .semibold))
                     .frame(width: 104, height: 32)
-                    .liquidGlassButtonStyle(isProminent: true)
-                    .help("Grant \(title) permission")
-                    .accessibilityLabel("Grant \(title) permission")
+                    .frostedGlassButtonStyle(isProminent: true)
+                    .help(L10n.string("Grant \(title) permission"))
+                    .accessibilityLabel(L10n.string("Grant \(title) permission"))
             }
         }
         .padding(.horizontal, 14)
@@ -472,7 +472,7 @@ private struct KeyButton: View {
     }
 
     private var keyShape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: LiquidGlassStyle.keyRadius, style: .continuous)
+        RoundedRectangle(cornerRadius: FrostedGlassStyle.keyRadius, style: .continuous)
     }
 
     private var pressGesture: some Gesture {
@@ -786,7 +786,7 @@ private struct RuleBadgeStack: View {
     }
 
     private var accessibilityTitle: String {
-        "\(rules.count) assigned actions"
+        L10n.string("\(rules.count) assigned actions")
     }
 
     private static let visibleRuleLimit = 3

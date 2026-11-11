@@ -233,11 +233,11 @@ enum ConfigurationArchiveError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .invalidFile:
-            "The selected file is not a valid KeyMaster configuration."
+            L10n.string("The selected file is not a valid KeyMaster configuration.")
         case .unsupportedVersion(let version):
-            "This configuration uses format version \(version). This version of KeyMaster supports version \(ConfigurationArchiveService.currentFormatVersion)."
+            L10n.string("This configuration uses format version \(version). This version of KeyMaster supports version \(ConfigurationArchiveService.currentFormatVersion).")
         case .duplicateShortcut(let shortcut):
-            "The configuration contains more than one rule for \(shortcut)."
+            L10n.string("The configuration contains more than one rule for \(shortcut).")
         }
     }
 }

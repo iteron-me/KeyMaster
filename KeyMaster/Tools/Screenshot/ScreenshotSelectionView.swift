@@ -217,7 +217,7 @@ struct ScreenshotSelectionView: View {
                 ScreenshotCursorKind.arrow.apply()
                 cancel()
             } label: {
-                Label("关闭", systemImage: "xmark")
+                Label(L10n.string("Close"), systemImage: "xmark")
                     .labelStyle(.iconOnly)
             }
             .keyboardShortcut(.cancelAction)
@@ -232,7 +232,7 @@ struct ScreenshotSelectionView: View {
             Button {
                 toggleRectangleAnnotationMode()
             } label: {
-                Label("标注", systemImage: "rectangle")
+                Label(L10n.string("Annotate"), systemImage: "rectangle")
                     .labelStyle(.iconOnly)
             }
             .buttonStyle(ScreenshotToolbarIconButtonStyle(isActive: annotationMode == .rectangle))
@@ -246,8 +246,13 @@ struct ScreenshotSelectionView: View {
             Button {
                 toggleTextAnnotationMode()
             } label: {
-                Label("文字", systemImage: "textformat")
-                    .labelStyle(.iconOnly)
+                Label {
+                    Text(L10n.string("Text"))
+                } icon: {
+                    Text(verbatim: "T")
+                        .font(.system(size: 16, weight: .semibold, design: .serif))
+                }
+                .labelStyle(.iconOnly)
             }
             .buttonStyle(ScreenshotToolbarIconButtonStyle(isActive: annotationMode == .text))
             .help(ScreenshotToolbarItem.text.tooltip)
@@ -261,7 +266,7 @@ struct ScreenshotSelectionView: View {
                 ScreenshotCursorKind.arrow.apply()
                 pin(displayRect(fromLocalRect: rect), annotationsIncludingPendingText())
             } label: {
-                Label("贴图", systemImage: "pin")
+                Label(L10n.string("Pin"), systemImage: "pin")
                     .labelStyle(.iconOnly)
             }
             .buttonStyle(ScreenshotToolbarIconButtonStyle())
@@ -276,7 +281,7 @@ struct ScreenshotSelectionView: View {
                 ScreenshotCursorKind.arrow.apply()
                 copy(displayRect(fromLocalRect: rect), annotationsIncludingPendingText())
             } label: {
-                Label("复制", systemImage: "doc.on.doc")
+                Label(L10n.string("Copy"), systemImage: "doc.on.doc")
                     .labelStyle(.iconOnly)
             }
             .keyboardShortcut("c", modifiers: .command)
@@ -348,7 +353,7 @@ struct ScreenshotSelectionView: View {
     private func pendingTextOverlay(in selectionRect: CGRect) -> some View {
         Group {
             if let pendingTextOrigin {
-                TextField("输入文字", text: $pendingText)
+                TextField(L10n.string("Enter text"), text: $pendingText)
                     .font(.system(size: Self.annotationTextSize, weight: .semibold))
                     .foregroundStyle(Color(nsColor: .systemRed))
                     .textFieldStyle(.plain)
@@ -1003,15 +1008,15 @@ private enum ScreenshotToolbarItem: Hashable {
     var tooltip: String {
         switch self {
         case .close:
-            return "关闭 (Esc)"
+            return L10n.string("Close (Esc)")
         case .annotate:
-            return "框选标注 (R)"
+            return L10n.string("Rectangle (R)")
         case .text:
-            return "文字标注 (T)"
+            return L10n.string("Text (T)")
         case .pin:
-            return "贴图 (P)"
+            return L10n.string("Pin (P)")
         case .copy:
-            return "复制 (Cmd+C)"
+            return L10n.string("Copy (Cmd+C)")
         }
     }
 
@@ -1209,10 +1214,10 @@ private struct CursorInspector: View {
 
     private var statusText: String {
         if copiedColorHex == pixelColor?.hexString {
-            return "已复制"
+            return L10n.string("Copied")
         }
 
-        return "按 C 复制"
+        return L10n.string("Press C to copy")
     }
 
     private var statusColor: Color {

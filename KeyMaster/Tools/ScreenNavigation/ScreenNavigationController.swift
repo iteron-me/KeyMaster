@@ -25,7 +25,7 @@ final class ScreenNavigationController {
             }
 
             guard !elements.isEmpty else {
-                showTransientMessage("No keyboard targets found")
+                showTransientMessage(L10n.string("No keyboard targets found"))
                 return
             }
 
@@ -38,9 +38,9 @@ final class ScreenNavigationController {
         case .permissionRequired:
             showAccessibilityPermissionAlert()
         case .noFrontmostApplication:
-            showTransientMessage("No active app")
+            showTransientMessage(L10n.string("No active app"))
         case .noCandidates:
-            showTransientMessage("No keyboard targets found")
+            showTransientMessage(L10n.string("No keyboard targets found"))
         }
     }
 
@@ -111,10 +111,10 @@ final class ScreenNavigationController {
         NSApp.activate(ignoringOtherApps: true)
 
         let alert = NSAlert()
-        alert.messageText = "Screen Navigation Needs Accessibility Permission"
-        alert.informativeText = "KeyMaster needs Accessibility permission to inspect and activate visible UI elements."
-        alert.addButton(withTitle: "Open Settings")
-        alert.addButton(withTitle: "Cancel")
+        alert.messageText = L10n.string("Screen Navigation Needs Accessibility Permission")
+        alert.informativeText = L10n.string("KeyMaster needs Accessibility permission to inspect and activate visible UI elements.")
+        alert.addButton(withTitle: L10n.string("Open Settings"))
+        alert.addButton(withTitle: L10n.string("Cancel"))
 
         if alert.runModal() == .alertFirstButtonReturn {
             PermissionService().requestAccessibilityPermission()

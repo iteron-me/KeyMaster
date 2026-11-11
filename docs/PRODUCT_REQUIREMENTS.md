@@ -67,7 +67,7 @@ KeyMaster should support:
 1. User opens the menu bar panel.
 2. User clicks a key in the keyboard layout.
 3. User selects a modifier layer.
-4. User selects Command.
+4. User selects Tools, then Add Shell Command.
 5. User enters a trusted shell command.
 6. The saved shortcut runs through `/bin/zsh -lc`.
 
@@ -76,8 +76,8 @@ KeyMaster should support:
 1. User opens the menu bar panel.
 2. User clicks a key in the keyboard layout.
 3. User selects a modifier layer.
-4. User selects Command.
-5. User chooses a built-in tool such as Screenshot Area or Pomodoro Timer.
+4. User selects Tools.
+5. User chooses a built-in tool such as Screenshot or Pomodoro.
 6. The saved shortcut invokes the tool globally.
 
 ## System Permissions

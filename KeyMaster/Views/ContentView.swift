@@ -12,8 +12,8 @@ struct KeyMasterPanelView: View {
                 height: KeyboardLayoutView.panelHeight + 4
             )
             .contentShape(Rectangle())
-            .liquidGlassPanel(
-                cornerRadius: LiquidGlassStyle.windowRadius,
+            .frostedGlassPanel(
+                cornerRadius: FrostedGlassStyle.windowRadius,
                 tint: .black.opacity(0.06),
                 usesMaterial: true,
                 showsShadow: false

@@ -22,7 +22,7 @@ enum ActionPaletteSelectionReader {
               application.processIdentifier != ownProcessID,
               !application.isTerminated
         else {
-            return failure("No active app", on: fallbackScreen)
+            return failure(L10n.string("No active app"), on: fallbackScreen)
         }
 
         let processID = application.processIdentifier
@@ -33,7 +33,7 @@ enum ActionPaletteSelectionReader {
                 text: nil,
                 selectionFrame: nil,
                 screen: fallbackScreen,
-                errorMessage: "Accessibility required"
+                errorMessage: L10n.string("Accessibility required")
             )
         }
 
@@ -59,7 +59,7 @@ enum ActionPaletteSelectionReader {
                 text: nil,
                 selectionFrame: appKitSelectionFrame,
                 screen: screen,
-                errorMessage: "No selected text"
+                errorMessage: L10n.string("No selected text")
             )
         }
 

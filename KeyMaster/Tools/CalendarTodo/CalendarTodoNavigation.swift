@@ -9,7 +9,12 @@ enum CalendarTodoViewMode: String, CaseIterable, Identifiable {
     var id: Self { self }
 
     var title: String {
-        rawValue.capitalized
+        switch self {
+        case .day: L10n.string("Day")
+        case .week: L10n.string("Week")
+        case .month: L10n.string("Month")
+        case .year: L10n.string("Year")
+        }
     }
 
     var systemImage: String {
@@ -112,7 +117,8 @@ enum CalendarTodoLayout {
     }
 
     static func weekdaySymbols(compact: Bool = false) -> [String] {
-        let calendar = Calendar.calendarTodo
+        var calendar = Calendar.calendarTodo
+        calendar.locale = LanguageSettings.shared.language.locale
         let symbols = compact
             ? calendar.veryShortStandaloneWeekdaySymbols
             : calendar.shortStandaloneWeekdaySymbols
@@ -122,24 +128,24 @@ enum CalendarTodoLayout {
 
     static func periodTitle(mode: CalendarTodoViewMode, day: CalendarTodoDay) -> String {
         guard let date = day.date() else {
-            return "Calendar"
+            return L10n.string("Calendar")
         }
 
         switch mode {
         case .day:
             let formatter = DateFormatter()
             formatter.calendar = .calendarTodo
-            formatter.locale = .autoupdatingCurrent
+            formatter.locale = LanguageSettings.shared.language.locale
             formatter.dateStyle = .full
             return formatter.string(from: date)
         case .week:
             let dates = week(containing: day).compactMap { $0.date() }
             guard let start = dates.first, let end = dates.last else {
-                return "Week"
+                return L10n.string("Week")
             }
             let formatter = DateIntervalFormatter()
             formatter.calendar = .calendarTodo
-            formatter.locale = .autoupdatingCurrent
+            formatter.locale = LanguageSettings.shared.language.locale
             formatter.dateStyle = .medium
             formatter.timeStyle = .none
             return formatter.string(from: start, to: end)
@@ -194,7 +200,7 @@ enum CalendarTodoLayout {
     private static func formatted(_ date: Date, template: String) -> String {
         let formatter = DateFormatter()
         formatter.calendar = .calendarTodo
-        formatter.locale = .autoupdatingCurrent
+        formatter.locale = LanguageSettings.shared.language.locale
         formatter.setLocalizedDateFormatFromTemplate(template)
         return formatter.string(from: date)
     }

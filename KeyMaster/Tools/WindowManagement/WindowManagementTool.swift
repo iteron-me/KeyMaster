@@ -17,12 +17,12 @@ enum WindowManagementOperation: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .leftHalf: "Left Half"
-        case .rightHalf: "Right Half"
-        case .fill: "Fill"
-        case .center: "Center"
-        case .nextDisplay: "Next Display"
-        case .restore: "Restore"
+        case .leftHalf: L10n.string("Left Half")
+        case .rightHalf: L10n.string("Right Half")
+        case .fill: L10n.string("Fill")
+        case .center: L10n.string("Center")
+        case .nextDisplay: L10n.string("Next Display")
+        case .restore: L10n.string("Restore")
         }
     }
 
@@ -59,8 +59,8 @@ enum WindowManagementOperation: String, CaseIterable, Identifiable {
 
 struct WindowManagementTool: KeyMasterTool {
     let id = WindowManagementOperation.toolID
-    let title = "Window Management"
-    let subtitle = "Move and resize the focused window"
+    var title: String { L10n.string("Window Management") }
+    var subtitle: String { L10n.string("Move and resize the focused window") }
     let systemImage = "rectangle.split.2x1"
 
     var defaultInvocation: ToolInvocation {

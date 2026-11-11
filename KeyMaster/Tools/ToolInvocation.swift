@@ -3,6 +3,21 @@ import Foundation
 struct ToolInvocation: Codable, Equatable, Hashable {
     var toolID: String
     var displayName: String
+    var localizedDisplayName: String {
+        if let operation = WindowManagementOperation(invocation: self) {
+            return operation.title
+        }
+        switch toolID {
+        case ScreenshotAreaTool().id: return ScreenshotAreaTool().title
+        case PomodoroTool().id: return PomodoroTool().title
+        case CalendarTodoTool().id: return CalendarTodoTool().title
+        case ScreenNavigationTool().id: return ScreenNavigationTool().title
+        case ApplicationCommandPaletteTool().id: return ApplicationCommandPaletteTool().title
+        case ActionPaletteTool().id: return ActionPaletteTool().title
+        default: return displayName
+        }
+    }
+
     var configuration: ToolConfigurationPayload
     var version: Int
 

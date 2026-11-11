@@ -2,8 +2,8 @@ import Foundation
 
 struct ScreenNavigationTool: KeyMasterTool {
     let id = "screen.navigation"
-    let title = "Screen Navigation"
-    let subtitle = "Keyboard hints for visible UI elements"
+    var title: String { L10n.string("Screen Navigation") }
+    var subtitle: String { L10n.string("Keyboard hints for visible UI elements") }
     let systemImage = "keyboard.badge.eye"
 
     var defaultInvocation: ToolInvocation {

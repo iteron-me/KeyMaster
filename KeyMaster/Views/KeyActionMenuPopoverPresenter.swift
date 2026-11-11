@@ -61,6 +61,7 @@ final class KeyActionMenuPopoverPresenter {
             }
         )
         .environmentObject(appState)
+        .preferredColorScheme(.light)
         .background(Color.clear)
     }
 
@@ -89,7 +90,7 @@ final class KeyActionMenuPopoverPresenter {
     private static func contentSize() -> NSSize {
         NSSize(
             width: ActionMenuMetrics.contentWidth(hasSubmenu: true) + ActionMenuMetrics.contentPadding * 2,
-            height: ActionMenuMetrics.maxHeight(toolCount: ToolRegistry.shared.tools.count)
+            height: ActionMenuMetrics.maxHeight(toolCount: ToolRegistry.shared.tools.count + 1)
                 + ActionMenuMetrics.contentPadding * 2
         )
     }

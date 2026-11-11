@@ -41,7 +41,7 @@ final class ScreenNavigationOverlayController {
                 screenFrame: screen.frame
             )
 
-            let controller = NSHostingController(rootView: view)
+            let controller = NSHostingController(rootView: view.appLanguage())
             controller.view.frame = NSRect(origin: .zero, size: screen.frame.size)
             controller.view.wantsLayer = true
 

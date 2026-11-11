@@ -179,8 +179,7 @@ enum KeyAction: Codable, Equatable {
     case sendKeyStroke(KeyStroke)
     case lockScreen
 
-    static let lockScreenDisplayTitle = "Lock Screen"
-    static let lockScreenPresetSubtitle = "System lock screen"
+    static var lockScreenDisplayTitle: String { L10n.string("Lock Screen") }
 
     var displayTitle: String {
         switch self {
@@ -191,7 +190,7 @@ enum KeyAction: Codable, Equatable {
         case .runCommand(let name, _):
             name
         case .runTool(let invocation):
-            invocation.displayName
+            invocation.localizedDisplayName
         case .sendKeyStroke(let keyStroke):
             keyStroke.displayTitle
         case .lockScreen:
@@ -234,10 +233,10 @@ enum ActionKind: String, CaseIterable, Codable, Identifiable {
 
     var title: String {
         switch self {
-        case .app: "App"
-        case .url: "Web"
-        case .command: "Command"
-        case .mapping: "Key Mapping"
+        case .app: L10n.string("App")
+        case .url: L10n.string("Web")
+        case .command: L10n.string("Tools")
+        case .mapping: L10n.string("Key Mapping")
         }
     }
 

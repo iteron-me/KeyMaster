@@ -1,13 +1,13 @@
 import SwiftUI
 
-enum LiquidGlassStyle {
+enum FrostedGlassStyle {
     static let windowRadius: CGFloat = 28
     static let panelRadius: CGFloat = 22
     static let controlRadius: CGFloat = 18
     static let keyRadius: CGFloat = 10
 }
 
-struct LiquidGlassPanelModifier: ViewModifier {
+struct FrostedGlassPanelModifier: ViewModifier {
     let cornerRadius: CGFloat
     let tint: Color
     let isElevated: Bool
@@ -65,7 +65,7 @@ struct LiquidGlassPanelModifier: ViewModifier {
     }
 }
 
-struct LiquidGlassButtonStyleModifier: ViewModifier {
+struct FrostedGlassButtonStyleModifier: ViewModifier {
     let isProminent: Bool
 
     @ViewBuilder
@@ -84,7 +84,7 @@ struct KeyboardKeySurfaceModifier: ViewModifier {
     let isHovered: Bool
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: LiquidGlassStyle.keyRadius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: FrostedGlassStyle.keyRadius, style: .continuous)
 
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -119,7 +119,7 @@ struct KeyboardKeySurfaceModifier: ViewModifier {
     }
 }
 
-struct LiquidGlassGroup<Content: View>: View {
+struct FrostedGlassGroup<Content: View>: View {
     let spacing: CGFloat?
     @ViewBuilder let content: () -> Content
 
@@ -129,15 +129,15 @@ struct LiquidGlassGroup<Content: View>: View {
 }
 
 extension View {
-    func liquidGlassPanel(
-        cornerRadius: CGFloat = LiquidGlassStyle.panelRadius,
+    func frostedGlassPanel(
+        cornerRadius: CGFloat = FrostedGlassStyle.panelRadius,
         tint: Color = .white.opacity(0.07),
         isElevated: Bool = false,
         usesMaterial: Bool = false,
         showsShadow: Bool = true
     ) -> some View {
         modifier(
-            LiquidGlassPanelModifier(
+            FrostedGlassPanelModifier(
                 cornerRadius: cornerRadius,
                 tint: tint,
                 isElevated: isElevated,
@@ -147,8 +147,8 @@ extension View {
         )
     }
 
-    func liquidGlassButtonStyle(isProminent: Bool = false) -> some View {
-        modifier(LiquidGlassButtonStyleModifier(isProminent: isProminent))
+    func frostedGlassButtonStyle(isProminent: Bool = false) -> some View {
+        modifier(FrostedGlassButtonStyleModifier(isProminent: isProminent))
     }
 
     func keyboardKeySurface(

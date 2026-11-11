@@ -343,13 +343,13 @@ enum ScreenshotError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .displayNotFound:
-            "找不到所选屏幕。"
+            L10n.string("The selected screen could not be found.")
         case .emptySelection:
-            "所选截图区域为空。"
+            L10n.string("The screenshot selection is empty.")
         case .emptyCapture:
-            "无法截取所选区域。"
+            L10n.string("Unable to capture the selected area.")
         case .exportFailed:
-            "图片未能保存到剪贴板，请缩小选区后重试。"
+            L10n.string("Unable to copy the image. Try selecting a smaller area.")
         }
     }
 }

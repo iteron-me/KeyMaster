@@ -99,7 +99,7 @@ final class ActionPaletteController: NSObject, NSWindowDelegate, WKNavigationDel
             openInBrowser: { [weak self] in self?.openInBrowser() },
             close: { [weak self] in self?.close() }
         )
-        let controller = NSHostingController(rootView: AnyView(view))
+        let controller = NSHostingController(rootView: AnyView(view.appLanguage()))
         controller.view.frame = NSRect(origin: .zero, size: size)
         controller.view.autoresizingMask = [.width, .height]
         controller.view.wantsLayer = true
@@ -371,7 +371,7 @@ private final class ActionPaletteState: ObservableObject {
 
     func failLoading(webView: WKWebView) {
         isLoading = false
-        webError = "Page unavailable"
+        webError = L10n.string("Page unavailable")
         updateNavigation(webView: webView)
     }
 
@@ -422,22 +422,22 @@ private struct ActionPaletteView: View {
                     .font(.system(size: 13, weight: .medium))
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                iconButton("xmark", help: "Close", action: close)
+                iconButton("xmark", help: L10n.string("Close"), action: close)
             }
             .padding(.horizontal, 10)
         } else {
             HStack(spacing: 6) {
                 Button(action: search) {
-                    Label("Search", systemImage: "magnifyingglass")
+                    Label(L10n.string("Search"), systemImage: "magnifyingglass")
                         .font(.system(size: 13, weight: .semibold))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
-                .accessibilityHint("Search Google for the selected text")
+                .accessibilityHint(L10n.string("Search Google for the selected text"))
 
-                iconButton("xmark", help: "Close", action: close)
+                iconButton("xmark", help: L10n.string("Close"), action: close)
             }
             .padding(5)
         }
@@ -446,9 +446,9 @@ private struct ActionPaletteView: View {
     private var preview: some View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
-                iconButton("chevron.left", help: "Back", isDisabled: !state.canGoBack, action: goBack)
-                iconButton("chevron.right", help: "Forward", isDisabled: !state.canGoForward, action: goForward)
-                iconButton("arrow.clockwise", help: "Reload", action: reload)
+                iconButton("chevron.left", help: L10n.string("Back"), isDisabled: !state.canGoBack, action: goBack)
+                iconButton("chevron.right", help: L10n.string("Forward"), isDisabled: !state.canGoForward, action: goForward)
+                iconButton("arrow.clockwise", help: L10n.string("Reload"), action: reload)
 
                 if state.isLoading {
                     ProgressView()
@@ -457,8 +457,8 @@ private struct ActionPaletteView: View {
                 }
 
                 Spacer()
-                iconButton("arrow.up.forward.app", help: "Open in Browser", action: openInBrowser)
-                iconButton("xmark", help: "Close", action: close)
+                iconButton("arrow.up.forward.app", help: L10n.string("Open in Browser"), action: openInBrowser)
+                iconButton("xmark", help: L10n.string("Close"), action: close)
             }
             .padding(.horizontal, 8)
             .frame(height: 42)
@@ -477,7 +477,7 @@ private struct ActionPaletteView: View {
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(.secondary)
                         Button(action: reload) {
-                            Label("Reload", systemImage: "arrow.clockwise")
+                            Label(L10n.string("Reload"), systemImage: "arrow.clockwise")
                         }
                         .buttonStyle(.plain)
                     }

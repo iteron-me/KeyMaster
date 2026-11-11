@@ -10,22 +10,22 @@ enum PomodoroPhase: Equatable {
     var title: String {
         switch self {
         case .focus:
-            "Focus"
+            L10n.string("Focus")
         case .shortBreak:
-            "Short Break"
+            L10n.string("Short Break")
         case .longBreak:
-            "Long Break"
+            L10n.string("Long Break")
         }
     }
 
     var notificationTitle: String {
         switch self {
         case .focus:
-            "Focus Complete"
+            L10n.string("Focus Complete")
         case .shortBreak:
-            "Break Complete"
+            L10n.string("Break Complete")
         case .longBreak:
-            "Long Break Complete"
+            L10n.string("Long Break Complete")
         }
     }
 }
@@ -76,7 +76,7 @@ final class PomodoroTimer: ObservableObject {
     }
 
     var phaseTitle: String {
-        phase?.title ?? "Pomodoro"
+        phase?.title ?? L10n.string("Pomodoro")
     }
 
     var formattedRemaining: String {
@@ -95,11 +95,11 @@ final class PomodoroTimer: ObservableObject {
     var primaryActionTitle: String {
         switch mode {
         case .idle:
-            "Start"
+            L10n.string("Start")
         case .running:
-            "Pause"
+            L10n.string("Pause")
         case .paused:
-            "Resume"
+            L10n.string("Resume")
         }
     }
 
@@ -259,7 +259,7 @@ final class PomodoroTimer: ObservableObject {
             if shouldNotify {
                 PomodoroNotificationService.deliver(
                     title: phase.notificationTitle,
-                    body: "\(Self.minutes(for: duration(for: nextPhase))) min break"
+                    body: L10n.string("\(Self.minutes(for: duration(for: nextPhase))) min break")
                 )
             }
 
@@ -268,7 +268,7 @@ final class PomodoroTimer: ObservableObject {
             if shouldNotify {
                 PomodoroNotificationService.deliver(
                     title: phase.notificationTitle,
-                    body: "Ready for the next focus session"
+                    body: L10n.string("Ready for the next focus session")
                 )
             }
 

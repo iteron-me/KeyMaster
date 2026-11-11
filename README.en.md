@@ -10,7 +10,7 @@ anywhere on your Mac.
 
 ## Modifier Layers
 
-- **Click a key:** Edit the `Control` layer by default.
+- **Click a key:** Open an existing binding directly. New shortcuts default to `Control`.
 - **Hold modifiers:** Show shortcuts for the matching `Control`, `Option`,
   `Shift`, or `Command` layer. Multiple modifiers can be held together.
 - **Hold and click:** Add or edit the action for that exact modifier layer.
@@ -30,27 +30,27 @@ launching.
 
 Save a named website and open it from anywhere with a shortcut.
 
-### Command
+### Tools
 
-Run shell commands.
+Choose a built-in tool, or select **Add Shell Command** to configure a custom command.
 
 **KeyMaster built-in tools:**
 
-**Screenshot Area**
+**Screenshot**
 
 Select part of the screen, add rectangle or text annotations, then copy the
 result or keep it floating as a pinned image.
 
-<img src="docs/screenshots/screenshot-area.png" alt="KeyMaster Screenshot Area tool" width="600">
+<img src="docs/screenshots/screenshot-area.png" alt="KeyMaster Screenshot tool" width="600">
 
-**Pomodoro Timer**
+**Pomodoro**
 
 Run focus and break cycles with pause, skip, stop, notifications, and a live
 countdown in the menu bar.
 
 <img src="docs/screenshots/pomodoro-timer.png" alt="KeyMaster Pomodoro timer" width="360">
 
-**Screen Navigation**
+**Keyboard Navigation**
 
 Show letter hints next to actionable UI elements in the current app window.
 Type a hint to press a button, open a link, or focus a text field. While the
@@ -92,7 +92,7 @@ and choose **Open**. If macOS still blocks it, use **System Settings > Privacy &
 Security > Open Anyway**.
 
 Gatekeeper approval does not grant runtime permissions. Enable Accessibility and
-Input Monitoring for global shortcuts. Screen Navigation also needs
+Input Monitoring for global shortcuts. Keyboard Navigation also needs
 Accessibility permission to inspect and operate UI elements. Screen Recording is
 required only for screenshot tools. Only install release artifacts downloaded
 from this repository.

@@ -115,7 +115,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild -project Key
 - `KeyMaster/Views/KeyboardLayoutView.swift`: visual keyboard layout, key
   buttons, permission overlay, and action editor presentation.
 - `KeyMaster/Views/KeyActionMenuOverlay.swift`: action editor UI.
-- `KeyMaster/Views/LiquidGlassStyle.swift`: shared visual styling helpers.
+- `KeyMaster/Views/FrostedGlassStyle.swift`: shared visual styling helpers.
 - `KeyMaster/Views/WindowGlassConfigurator.swift`: native window glass
   configuration.
 - `docs/`: product, architecture, roadmap, brand, and archived notes.

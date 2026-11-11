@@ -84,12 +84,12 @@ final class ApplicationCommandPaletteController: NSObject, NSWindowDelegate {
         window.makeKey()
 
         guard let processID = target.processID else {
-            state.fail("No active app")
+            state.fail(L10n.string("No active app"))
             return
         }
 
         guard PermissionService().currentStatus().isAccessibilityTrusted else {
-            state.fail("Accessibility permission required")
+            state.fail(L10n.string("Accessibility permission required"))
             return
         }
 
@@ -124,7 +124,7 @@ final class ApplicationCommandPaletteController: NSObject, NSWindowDelegate {
         }
 
         guard command.isEnabled else {
-            state.fail("Command unavailable")
+            state.fail(L10n.string("Command unavailable"))
             return
         }
 
@@ -144,7 +144,7 @@ final class ApplicationCommandPaletteController: NSObject, NSWindowDelegate {
             if succeeded {
                 self?.close()
             } else {
-                self?.state?.fail("Command unavailable")
+                self?.state?.fail(L10n.string("Command unavailable"))
                 self?.window?.orderFrontRegardless()
                 self?.window?.makeKey()
             }
@@ -158,7 +158,7 @@ final class ApplicationCommandPaletteController: NSObject, NSWindowDelegate {
             execute: { [weak self] commandID in self?.execute(commandID: commandID) },
             resize: { [weak self] height in self?.resizeWindow(to: height) }
         )
-        let controller = NSHostingController(rootView: AnyView(view))
+        let controller = NSHostingController(rootView: AnyView(view.appLanguage()))
         controller.view.frame = NSRect(origin: .zero, size: Self.initialContentSize)
         controller.view.autoresizingMask = [.width, .height]
         controller.view.wantsLayer = true
@@ -328,10 +328,10 @@ final class ApplicationCommandPaletteController: NSObject, NSWindowDelegate {
         else {
             return ApplicationCommandTarget(
                 processID: nil,
-                applicationName: "App Commands",
+                applicationName: L10n.string("App Commands"),
                 applicationIcon: NSImage(
                     systemSymbolName: "command.square",
-                    accessibilityDescription: "App Commands"
+                    accessibilityDescription: L10n.string("App Commands")
                 ) ?? NSImage(),
                 screen: NSScreen.main
             )
@@ -340,7 +340,7 @@ final class ApplicationCommandPaletteController: NSObject, NSWindowDelegate {
         let processID = application.processIdentifier
         return ApplicationCommandTarget(
             processID: processID,
-            applicationName: application.localizedName ?? "Application",
+            applicationName: application.localizedName ?? L10n.string("Application"),
             applicationIcon: application.icon ?? NSImage(),
             screen: targetScreen(processID: processID)
         )
@@ -547,7 +547,7 @@ private final class ApplicationCommandPaletteState: ObservableObject {
 
     func finish(commands: [ApplicationMenuCommand]) {
         self.commands = commands
-        phase = commands.isEmpty ? .failed("No menu commands found") : .ready
+        phase = commands.isEmpty ? .failed(L10n.string("No menu commands found")) : .ready
         refreshResults()
     }
 
@@ -630,7 +630,7 @@ private struct ApplicationCommandPaletteView: View {
                 .font(.system(size: 20, weight: .medium))
                 .foregroundStyle(.secondary)
 
-            TextField("Search menu commands", text: $state.query)
+            TextField(L10n.string("Search menu commands"), text: $state.query)
                 .textFieldStyle(.plain)
                 .font(.system(size: 20))
                 .focused($searchFocused)
@@ -649,7 +649,7 @@ private struct ApplicationCommandPaletteView: View {
                         ProgressView()
                             .controlSize(.small)
                     }
-                    Text(statusMessage ?? "No matching commands")
+                    Text(statusMessage ?? L10n.string("No matching commands"))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
@@ -737,18 +737,18 @@ private struct ApplicationCommandPaletteView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(command.title)
-        .accessibilityValue(command.isEnabled ? command.pathLabel : "Unavailable")
+        .accessibilityValue(command.isEnabled ? command.pathLabel : L10n.string("Unavailable"))
     }
 
     private var statusMessage: String? {
         switch state.phase {
         case .scanning:
-            "Reading menus..."
+            L10n.string("Reading menus...")
         case .failed(let message):
             message
         case .ready:
             !state.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                && state.results.isEmpty ? "No matching commands" : nil
+                && state.results.isEmpty ? L10n.string("No matching commands") : nil
         }
     }
 

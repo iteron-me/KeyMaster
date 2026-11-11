@@ -25,7 +25,7 @@ final class WindowManagementWindowController: NSObject, NSWindowDelegate {
 
     private func makeWindow(appState: AppState) -> NSWindow {
         let content = WindowManagementView(appState: appState)
-        let controller = NSHostingController(rootView: AnyView(content))
+        let controller = NSHostingController(rootView: AnyView(content.appLanguage()))
         controller.view.frame = NSRect(origin: .zero, size: Self.windowSize)
         controller.view.autoresizingMask = [.width, .height]
 
@@ -35,7 +35,7 @@ final class WindowManagementWindowController: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        window.title = "Window Management"
+        window.title = L10n.string("Window Management")
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.contentViewController = controller
@@ -69,7 +69,7 @@ private struct WindowManagementView: View {
                         .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(.tint)
 
-                    Text("Window Management")
+                    Text(L10n.string("Window Management"))
                         .font(.system(size: 22, weight: .semibold))
 
                     Spacer()
@@ -150,7 +150,7 @@ private struct WindowManagementView: View {
 
             let modifiers = ModifierLayerMonitor.modifiers(from: event.modifierFlags)
             guard !modifiers.isEmpty else {
-                errorMessage = "Window shortcuts require at least one modifier."
+                errorMessage = L10n.string("Window shortcuts require at least one modifier.")
                 stopRecording()
                 return nil
             }
@@ -171,10 +171,10 @@ private struct WindowManagementView: View {
            !existingRule.runsWindowManagement(operation) {
             let alert = NSAlert()
             alert.alertStyle = .warning
-            alert.messageText = "Replace Existing Shortcut?"
-            alert.informativeText = "\(trigger.displayTitle) currently runs \(existingRule.action.displayTitle)."
-            alert.addButton(withTitle: "Replace")
-            alert.addButton(withTitle: "Cancel")
+            alert.messageText = L10n.string("Replace Existing Shortcut?")
+            alert.informativeText = L10n.string("\(trigger.displayTitle) currently runs \(existingRule.action.displayTitle).")
+            alert.addButton(withTitle: L10n.string("Replace"))
+            alert.addButton(withTitle: L10n.string("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else {
                 return
             }
@@ -316,7 +316,7 @@ private struct BindingList: View {
 
     var body: some View {
         if bindings.isEmpty {
-            Text("Not set")
+            Text(L10n.string("Not set"))
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
         } else {
@@ -334,7 +334,7 @@ private struct BindingList: View {
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(.secondary)
-                        .help("Remove \(rule.trigger.displayTitle)")
+                        .help(L10n.string("Remove \(rule.trigger.displayTitle)"))
                     }
                     .padding(.leading, 7)
                     .padding(.trailing, 5)
@@ -360,7 +360,7 @@ private struct RecordShortcutButton: View {
         .buttonStyle(.plain)
         .foregroundStyle(isRecording ? Color.white : Color.accentColor)
         .background(isRecording ? Color.accentColor : Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
-        .help(isRecording ? "Press shortcut, or Escape to cancel" : "Add Shortcut")
+        .help(isRecording ? L10n.string("Press shortcut, or Escape to cancel") : L10n.string("Add Shortcut"))
     }
 }
 

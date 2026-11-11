@@ -276,19 +276,19 @@ enum CalendarTodoStoreError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .invalidArchive:
-            "The Todo data file is invalid."
+            L10n.string("The Todo data file is invalid.")
         case .unsupportedVersion(let version):
-            "The Todo data file uses unsupported format version \(version)."
+            L10n.string("The Todo data file uses unsupported format version \(version).")
         case .invalidTitle:
-            "Todo titles cannot be empty."
+            L10n.string("Todo titles cannot be empty.")
         case .invalidDate:
-            "The Todo contains an invalid calendar date."
+            L10n.string("The Todo contains an invalid calendar date.")
         case .duplicateID:
-            "The Todo data file contains duplicate items."
+            L10n.string("The Todo data file contains duplicate items.")
         case .itemNotFound:
-            "The Todo no longer exists."
+            L10n.string("The Todo no longer exists.")
         case .liveStoreUnavailable:
-            "The Todo file could not be loaded. Move or remove it, then reopen KeyMaster."
+            L10n.string("The Todo file could not be loaded. Move or remove it, then reopen KeyMaster.")
         }
     }
 }

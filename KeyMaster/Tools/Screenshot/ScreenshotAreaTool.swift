@@ -2,8 +2,8 @@ import Foundation
 
 struct ScreenshotAreaTool: KeyMasterTool {
     let id = "screenshot.area"
-    let title = "Screenshot Area"
-    let subtitle = "Drag to capture a rectangle"
+    var title: String { L10n.string("Screenshot Area") }
+    var subtitle: String { L10n.string("Drag to capture a rectangle") }
     let systemImage = "camera.viewfinder"
 
     var defaultInvocation: ToolInvocation {

@@ -56,7 +56,7 @@ final class ScreenshotPinController {
                 window?.setFrame(frame, display: true)
             }
         )
-        let hostingView = ScreenshotPinHostingView(rootView: view)
+        let hostingView = ScreenshotPinHostingView(rootView: view.appLanguage())
         hostingView.frame = NSRect(origin: .zero, size: windowFrame.size)
         hostingView.autoresizingMask = [.width, .height]
         hostingView.wantsLayer = true
@@ -264,7 +264,7 @@ private struct ScreenshotPinnedImageView: View {
                 .shadow(color: .black.opacity(0.28), radius: 8, y: 3)
         }
         .buttonStyle(.plain)
-        .help("删除贴图")
+        .help(L10n.string("Delete Pinned Screenshot"))
         .offset(x: 10, y: -10)
     }
 

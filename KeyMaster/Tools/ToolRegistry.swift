@@ -41,7 +41,7 @@ enum ToolRegistryError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .toolNotFound(let id):
-            "Tool not found: \(id)"
+            L10n.string("Tool not found: \(id)")
         }
     }
 }

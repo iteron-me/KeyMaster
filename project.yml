@@ -87,7 +87,7 @@ targets:
       - path: KeyMaster/Services
       - path: KeyMaster/Tools
       - path: KeyMaster/Views
-      - path: KeyMaster/Resources/Assets.xcassets
+      - path: KeyMaster/Resources
         buildPhase: resources
     settings:
       base:

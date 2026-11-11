@@ -2,8 +2,8 @@ import Foundation
 
 struct ActionPaletteTool: KeyMasterTool {
     let id = "action.palette"
-    let title = "Action Palette"
-    let subtitle = "Actions for the current selection"
+    var title: String { L10n.string("Action Palette") }
+    var subtitle: String { L10n.string("Actions for the current selection") }
     let systemImage = "sparkles"
 
     var defaultInvocation: ToolInvocation {

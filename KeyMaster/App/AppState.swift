@@ -431,9 +431,9 @@ private enum ConfigurationReplacementError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .persistenceFailed(let reason):
-            "The imported configuration could not be saved. Your current configuration was kept. \(reason)"
+            L10n.string("The imported configuration could not be saved. Your current configuration was kept. \(reason)")
         case .rollbackFailed:
-            "The import failed and KeyMaster could not restore the previous configuration on disk. Reopen KeyMaster and review your saved rules."
+            L10n.string("The import failed and KeyMaster could not restore the previous configuration on disk. Reopen KeyMaster and review your saved rules.")
         }
     }
 }

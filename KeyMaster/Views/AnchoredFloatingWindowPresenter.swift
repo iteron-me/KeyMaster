@@ -39,7 +39,7 @@ final class AnchoredFloatingWindowPresenter: NSObject, NSWindowDelegate {
         isClosing = false
 
         let placement = placement(for: sourceView, in: parentWindow, configuration: configuration)
-        let controller = NSHostingController(rootView: AnyView(content(placement.edge)))
+        let controller = NSHostingController(rootView: AnyView(content(placement.edge).appLanguage()))
         controller.sizingOptions = [.preferredContentSize]
         controller.preferredContentSize = configuration.contentSize
         controller.view.frame = NSRect(origin: .zero, size: configuration.contentSize)

@@ -9,7 +9,7 @@ KeyMaster 是一个原生 macOS 菜单栏应用，通过可视化键盘配置全
 
 ## 修饰键层
 
-- **直接点击按键：** 默认编辑 `Control` 层。
+- **直接点击按键：** 已有绑定会直接展开；新快捷键默认使用 `Control` 层。
 - **按住修饰键：** 展示对应 `Control`、`Option`、`Shift`、`Command` 层的
   快捷方式，也可以同时按住多个修饰键查看组合层。
 - **按住后点击：** 为当前修饰键层添加或编辑动作。
@@ -28,17 +28,17 @@ KeyMaster 是一个原生 macOS 菜单栏应用，通过可视化键盘配置全
 
 保存一个带名称的网站，通过快捷键从任何位置打开。
 
-### Command
+### 工具
 
-运行 Shell 命令。
+选择内置工具，或通过“添加 Shell 命令”配置自定义命令。
 
 **KeyMaster 内置工具：**
 
-**区域截图**
+**截图**
 
 框选屏幕区域，添加矩形或文字标注，然后复制结果或将截图贴在桌面上。
 
-<img src="docs/screenshots/screenshot-area.png" alt="KeyMaster 区域截图工具" width="600">
+<img src="docs/screenshots/screenshot-area.png" alt="KeyMaster 截图工具" width="600">
 
 **番茄钟**
 
@@ -47,12 +47,12 @@ KeyMaster 是一个原生 macOS 菜单栏应用，通过可视化键盘配置全
 
 <img src="docs/screenshots/pomodoro-timer.png" alt="KeyMaster 番茄钟" width="360">
 
-**屏幕导航**
+**键盘导航**
 
 为当前应用窗口中可操作的界面元素显示字母提示，输入提示字母即可点击按钮、打开链接
 或聚焦输入框。导航模式下按 `↑` / `↓` 可以滚动当前窗口，按 `Esc` 退出。
 
-**应用命令**
+**菜单命令**
 
 打开类似 Spotlight 的命令面板，搜索当前应用菜单栏及多级菜单中的原文命令。输入关键词
 后使用 `↑` / `↓` 选择，按 `Enter` 执行，按 `Esc` 退出；面板同时显示应用菜单原有的

@@ -2,8 +2,8 @@ import Foundation
 
 struct PomodoroTool: KeyMasterTool {
     let id = "pomodoro.timer"
-    let title = "Pomodoro Timer"
-    let subtitle = "Start or pause a focus timer"
+    var title: String { L10n.string("Pomodoro Timer") }
+    var subtitle: String { L10n.string("Start or pause a focus timer") }
     let systemImage = "timer"
 
     var defaultInvocation: ToolInvocation {

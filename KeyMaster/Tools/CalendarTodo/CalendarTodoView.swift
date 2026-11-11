@@ -50,7 +50,7 @@ struct CalendarTodoView: View {
                 .frame(minWidth: 90)
             }
             .buttonStyle(CalendarTodoToolbarControlStyle())
-            .help("Calendar View")
+            .help(L10n.string("Calendar View"))
             .popover(isPresented: $isViewPickerPresented, arrowEdge: .top) {
                 CalendarTodoViewPicker(selection: state.viewMode) { mode in
                     state.viewMode = mode
@@ -59,7 +59,7 @@ struct CalendarTodoView: View {
             }
 
             HStack(spacing: 0) {
-                toolbarButton("chevron.left", help: "Previous") {
+                toolbarButton("chevron.left", help: L10n.string("Previous")) {
                     state.move(-1)
                 }
 
@@ -68,7 +68,7 @@ struct CalendarTodoView: View {
                 Button {
                     state.goToToday()
                 } label: {
-                    Text("Today")
+                    Text(L10n.string("Today"))
                         .frame(width: 52, height: 28)
                         .contentShape(Rectangle())
                 }
@@ -76,7 +76,7 @@ struct CalendarTodoView: View {
 
                 Divider().frame(height: 20)
 
-                toolbarButton("chevron.right", help: "Next") {
+                toolbarButton("chevron.right", help: L10n.string("Next")) {
                     state.move(1)
                 }
             }
@@ -141,12 +141,6 @@ private struct CalendarTodoViewPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("VIEW")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.tertiary)
-                .padding(.horizontal, 10)
-                .padding(.bottom, 3)
-
             ForEach(CalendarTodoViewMode.allCases) { mode in
                 Button {
                     select(mode)
@@ -190,7 +184,7 @@ private struct CalendarTodoDayView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                TextField("New Todo", text: $newTitle)
+                TextField(L10n.string("New Todo"), text: $newTitle)
                     .textFieldStyle(.plain)
                     .font(.system(size: 14))
                     .padding(.horizontal, 12)
@@ -207,7 +201,7 @@ private struct CalendarTodoDayView: View {
                 }
                 .buttonStyle(CalendarTodoFormButtonStyle(isPrimary: true))
                 .disabled(newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .help("Add Todo")
+                .help(L10n.string("Add Todo"))
             }
             .padding(16)
 
@@ -265,7 +259,7 @@ private struct CalendarTodoRow: View {
                     .foregroundStyle(todo.isCompleted ? Color.accentColor : .secondary)
             }
             .buttonStyle(.plain)
-            .help(todo.isCompleted ? "Reopen Todo" : "Complete Todo")
+            .help(todo.isCompleted ? L10n.string("Reopen Todo") : L10n.string("Complete Todo"))
 
             CalendarTodoTaskButton(todo: todo, store: store) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -347,7 +341,7 @@ private struct CalendarTodoWeekView: View {
         guard let date = day.date() else {
             return ""
         }
-        return date.formatted(.dateTime.weekday(.wide))
+        return date.formatted(.dateTime.weekday(.wide).locale(LanguageSettings.shared.language.locale))
     }
 }
 
@@ -519,7 +513,7 @@ private struct CalendarTodoQuickAddView: View {
     var body: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("New task")
+                Text(L10n.string("New task"))
                     .font(.system(size: 16, weight: .semibold))
 
                 Text(CalendarTodoLayout.periodTitle(mode: .day, day: day))
@@ -535,9 +529,9 @@ private struct CalendarTodoQuickAddView: View {
                 .frame(height: 1)
 
             VStack(alignment: .leading, spacing: 14) {
-                CalendarTodoFieldLabel(title: "Title", systemImage: "text.cursor")
+                CalendarTodoFieldLabel(title: L10n.string("Title"), systemImage: "text.cursor")
 
-                TextField("What needs to be done?", text: $title)
+                TextField(L10n.string("What needs to be done?"), text: $title)
                     .textFieldStyle(.plain)
                     .font(.system(size: 14, weight: .medium))
                     .padding(.horizontal, 12)
@@ -547,9 +541,9 @@ private struct CalendarTodoQuickAddView: View {
                     .focused($isFocused)
                     .onSubmit(addTodo)
 
-                CalendarTodoFieldLabel(title: "Content", systemImage: "text.alignleft")
+                CalendarTodoFieldLabel(title: L10n.string("Content"), systemImage: "text.alignleft")
 
-                CalendarTodoNotesEditor(text: $notes, placeholder: "Add details")
+                CalendarTodoNotesEditor(text: $notes, placeholder: L10n.string("Add details"))
                     .frame(height: 96)
             }
             .padding(18)
@@ -558,7 +552,7 @@ private struct CalendarTodoQuickAddView: View {
                 Spacer()
 
                 Button(action: addTodo) {
-                    Label("Add task", systemImage: "plus")
+                    Label(L10n.string("Add task"), systemImage: "plus")
                 }
                 .buttonStyle(CalendarTodoFormButtonStyle(isPrimary: true))
                 .keyboardShortcut(.defaultAction)
@@ -654,7 +648,7 @@ private struct CalendarTodoMiniMonth: View {
                             .frame(maxWidth: .infinity, minHeight: 22)
                         }
                         .buttonStyle(.plain)
-                        .help(store.count(on: cellDay) == 1 ? "1 Todo" : "\(store.count(on: cellDay)) Todos")
+                        .help(store.count(on: cellDay) == 1 ? L10n.string("1 Todo") : L10n.string("\(store.count(on: cellDay)) Todos"))
                     } else {
                         Color.clear.frame(minHeight: 22)
                     }
@@ -735,11 +729,8 @@ private struct CalendarTodoEditView: View {
     var body: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Edit task")
+                Text(L10n.string("Edit task"))
                     .font(.system(size: 17, weight: .semibold))
-                Text("Update its details or move it to another day")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(20)
@@ -749,9 +740,9 @@ private struct CalendarTodoEditView: View {
                 .frame(height: 1)
 
             VStack(alignment: .leading, spacing: 14) {
-                CalendarTodoFieldLabel(title: "Title", systemImage: "text.cursor")
+                CalendarTodoFieldLabel(title: L10n.string("Title"), systemImage: "text.cursor")
 
-                TextField("Task title", text: $title)
+                TextField(L10n.string("Task title"), text: $title)
                     .textFieldStyle(.plain)
                     .font(.system(size: 14, weight: .medium))
                     .padding(.horizontal, 12)
@@ -760,15 +751,15 @@ private struct CalendarTodoEditView: View {
                     .overlay(CalendarTodoFormStyle.fieldBorder)
                     .focused($isTitleFocused)
 
-                CalendarTodoFieldLabel(title: "Content", systemImage: "text.alignleft")
+                CalendarTodoFieldLabel(title: L10n.string("Content"), systemImage: "text.alignleft")
 
-                CalendarTodoNotesEditor(text: $notes, placeholder: "Add details")
+                CalendarTodoNotesEditor(text: $notes, placeholder: L10n.string("Add details"))
                     .frame(height: 112)
 
-                CalendarTodoFieldLabel(title: "Date", systemImage: "calendar")
+                CalendarTodoFieldLabel(title: L10n.string("Date"), systemImage: "calendar")
 
                 HStack {
-                    DatePicker("Date", selection: $date, displayedComponents: .date)
+                    DatePicker(L10n.string("Date"), selection: $date, displayedComponents: .date)
                         .labelsHidden()
                     Spacer()
                 }
@@ -783,7 +774,7 @@ private struct CalendarTodoEditView: View {
                 Button {
                     isConfirmingDelete = true
                 } label: {
-                    Label("Delete task", systemImage: "trash")
+                    Label(L10n.string("Delete task"), systemImage: "trash")
                 }
                 .buttonStyle(CalendarTodoFormButtonStyle(isDestructive: true))
 
@@ -794,7 +785,7 @@ private struct CalendarTodoEditView: View {
                         dismiss()
                     }
                 } label: {
-                    Label("Save changes", systemImage: "checkmark")
+                    Label(L10n.string("Save changes"), systemImage: "checkmark")
                 }
                 .buttonStyle(CalendarTodoFormButtonStyle(isPrimary: true))
                 .keyboardShortcut(.defaultAction)
@@ -811,15 +802,15 @@ private struct CalendarTodoEditView: View {
         .onExitCommand {
             dismiss()
         }
-        .alert("Delete Todo?", isPresented: $isConfirmingDelete) {
-            Button("Delete", role: .destructive) {
+        .alert(L10n.string("Delete Todo?"), isPresented: $isConfirmingDelete) {
+            Button(L10n.string("Delete"), role: .destructive) {
                 if delete() {
                     dismiss()
                 }
             }
-            Button("Keep Task", role: .cancel) {}
+            Button(L10n.string("Keep Task"), role: .cancel) {}
         } message: {
-            Text("\"\(todo.title)\" will be permanently deleted.")
+            Text(L10n.string("\"\(todo.title)\" will be permanently deleted."))
         }
     }
 }

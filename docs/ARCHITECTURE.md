@@ -33,7 +33,7 @@ regenerate the Xcode project.
 | Built-in tools | `Tools/` | Provides shortcut-invoked tools through `KeyMasterTool`, `ToolInvocation`, and `ToolRegistry`. Current tools are area screenshot capture and Pomodoro timer. |
 | Panel and keyboard UI | `ContentView.swift`, `KeyboardLayoutView.swift` | Renders the menu bar panel, visual keyboard layout, active modifier overlay, permission overlay, rule badges, and key interaction surface. |
 | Action editor UI | `KeyActionMenuOverlay.swift`, `KeyActionMenuPopoverPresenter.swift`, `AnchoredFloatingWindowPresenter.swift` | Presents the floating action menu, modifier binding strip, action-kind submenu, app search, URL/command history, built-in tool rows, and key mapping picker. |
-| Visual system | `LiquidGlassStyle.swift`, `WindowGlassConfigurator.swift`, `AppIconCache.swift` | Centralizes glass styling helpers, native window appearance configuration, and async app icon loading/cache. |
+| Visual system | `FrostedGlassStyle.swift`, `WindowGlassConfigurator.swift`, `AppIconCache.swift` | Centralizes glass styling helpers, native window appearance configuration, and async app icon loading/cache. |
 
 ## Runtime Flows
 
