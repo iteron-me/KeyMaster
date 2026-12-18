@@ -14,7 +14,7 @@ usage() {
 Usage: ./scripts/release.sh VERSION [--push]
 
 Without --push, the command prepares a local release commit and annotated tag.
-With --push, it atomically pushes the branch and tag to trigger the draft release.
+With --push, it atomically pushes the branch and tag to trigger the GitHub Release workflow.
 EOF
 }
 
@@ -156,7 +156,7 @@ if git show-ref --verify --quiet "refs/tags/$TAG"; then
   [[ "$(git rev-parse HEAD^)" == "$(git rev-parse "origin/$PRIMARY_BRANCH")" ]] || \
     die "prepared release is not exactly one commit ahead of origin/$PRIMARY_BRANCH"
   git push --atomic origin "$PRIMARY_BRANCH" "$TAG"
-  echo "Pushed $TAG. GitHub Actions will create or update the draft release."
+  echo "Pushed $TAG. GitHub Actions will build and publish the GitHub Release."
   exit 0
 fi
 
@@ -202,7 +202,7 @@ git tag -a "$TAG" -m "$KEYMASTER_APP_NAME $VERSION"
 
 if [[ "$PUSH_RELEASE" == true ]]; then
   git push --atomic origin "$PRIMARY_BRANCH" "$TAG"
-  echo "Pushed $TAG. GitHub Actions will create or update the draft release."
+  echo "Pushed $TAG. GitHub Actions will build and publish the GitHub Release."
 else
   echo "Prepared $TAG locally. Review the release commit, then publish with:"
   echo "  ./scripts/release.sh $VERSION --push"

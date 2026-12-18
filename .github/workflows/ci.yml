@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build & Unit Tests
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install XcodeGen
+        run: command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+
+      - name: Generate Xcode project
+        run: ./scripts/generate-xcodeproj.sh
+
+      - name: Run unit tests
+        run: |
+          xcodebuild \
+            -project KeyMaster.xcodeproj \
+            -scheme KeyMaster \
+            -configuration Debug \
+            -destination 'platform=macOS' \
+            -derivedDataPath /private/tmp/KeyMasterCI \
+            test

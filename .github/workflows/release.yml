@@ -7,9 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing version tag to rebuild, such as v0.1.0
+        description: Existing version tag to rebuild, such as v0.2.0
         required: true
         type: string
+      draft:
+        description: Create as a draft release instead of publishing immediately
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -25,6 +30,7 @@ jobs:
       contents: write
     env:
       RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      IS_DRAFT: ${{ github.event_name == 'workflow_dispatch' && inputs.draft || false }}
       GH_TOKEN: ${{ github.token }}
 
     steps:
@@ -49,7 +55,18 @@ jobs:
       - name: Install XcodeGen
         run: command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
 
-      - name: Package unsigned DMG
+      - name: Run unit tests
+        run: |
+          ./scripts/generate-xcodeproj.sh
+          xcodebuild \
+            -project KeyMaster.xcodeproj \
+            -scheme KeyMaster \
+            -configuration Debug \
+            -destination 'platform=macOS' \
+            -derivedDataPath /private/tmp/KeyMasterReleaseTests \
+            test
+
+      - name: Package universal DMG
         run: |
           ./scripts/package-release.sh \
             --expected-version "${{ steps.release.outputs.version }}" \
@@ -62,7 +79,7 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-      - name: Create or update draft release
+      - name: Create or update GitHub Release
         shell: bash
         run: |
           notice="$(cat .github/UNSIGNED_RELEASE_NOTICE.md)"
@@ -70,18 +87,18 @@ jobs:
           notice+="https://github.com/$GITHUB_REPOSITORY/blob/main/README.md#安装发布版本"
 
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            is_draft="$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)"
-            [[ "$is_draft" == "true" ]] || {
-              echo "Refusing to replace assets on a published release." >&2
-              exit 1
-            }
             gh release upload "$RELEASE_TAG" dist/* --clobber
           else
-            gh release create "$RELEASE_TAG" \
-              dist/* \
-              --draft \
-              --verify-tag \
-              --title "KeyMaster ${{ steps.release.outputs.version }}" \
-              --generate-notes \
+            args=(
+              release create "$RELEASE_TAG"
+              dist/*
+              --verify-tag
+              --title "KeyMaster ${{ steps.release.outputs.version }}"
+              --generate-notes
               --notes "$notice"
+            )
+            if [[ "$IS_DRAFT" == "true" ]]; then
+              args+=(--draft)
+            fi
+            gh "${args[@]}"
           fi
