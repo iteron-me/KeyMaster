@@ -3,12 +3,9 @@ import Foundation
 @MainActor
 final class ToolRegistry {
     nonisolated static let defaultTools: [any KeyMasterTool] = [
-        CalendarTodoTool(),
-        PomodoroTool(),
         ScreenshotAreaTool(),
         ScreenNavigationTool(),
         ApplicationCommandPaletteTool(),
-        ActionPaletteTool(),
         WindowManagementTool()
     ]
 

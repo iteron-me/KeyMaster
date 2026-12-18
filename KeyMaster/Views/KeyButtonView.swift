@@ -10,13 +10,6 @@ final class KeySourceViewRegistry {
         views.setObject(view, forKey: NSNumber(value: keyCode))
     }
 
-    func unregister(_ view: NSView, forKeyCode keyCode: Int) {
-        let key = NSNumber(value: keyCode)
-        if views.object(forKey: key) === view {
-            views.removeObject(forKey: key)
-        }
-    }
-
     func view(forKeyCode keyCode: Int) -> NSView? {
         views.object(forKey: NSNumber(value: keyCode))
     }
@@ -32,6 +25,7 @@ struct KeyButton: View, Equatable {
     let registry: KeySourceViewRegistry
     let openEditor: (NSView) -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @GestureState private var isPressed = false
     @State private var isHovered = false
 
@@ -44,19 +38,23 @@ struct KeyButton: View, Equatable {
             && lhs.isEditing == rhs.isEditing
     }
 
+    private var showsBadge: Bool {
+        !visibleRules.isEmpty
+    }
+
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            KeyLegendView(key: key)
+            KeyLegendView(key: key, hasBadge: showsBadge)
                 .allowsHitTesting(false)
 
             if !isLayerActive, visibleRules.count > 1 {
                 RuleBadgeStack(rules: visibleRules)
-                    .padding(.top, 3)
+                    .padding(.top, 4)
                     .padding(.trailing, 4)
                     .allowsHitTesting(false)
             } else if let primaryRule = visibleRules.first {
                 ActionBadge(action: primaryRule.action)
-                    .padding(5)
+                    .padding(4)
                     .allowsHitTesting(false)
             }
         }
@@ -93,12 +91,15 @@ struct KeyButton: View, Equatable {
 
     @ViewBuilder
     private var ruleBorder: some View {
-        if let rule = visibleRules.first {
+        if let primaryRule = visibleRules.first {
             keyShape
-                .strokeBorder(rule.action.kind.tint.opacity(0.64), lineWidth: 1.4)
+                .strokeBorder(
+                    primaryRule.action.accentTint.opacity(colorScheme == .dark ? 0.62 : 0.52),
+                    lineWidth: 1.3
+                )
         } else if hasRules {
             keyShape
-                .strokeBorder(Color.secondary.opacity(0.34), lineWidth: 1)
+                .strokeBorder(Color.primary.opacity(0.18), lineWidth: 1)
         }
     }
 
@@ -106,12 +107,11 @@ struct KeyButton: View, Equatable {
     private var activeModifierHighlight: some View {
         if isModifierActive {
             keyShape
-                .fill(Color.accentColor.opacity(0.18))
+                .fill(Color.accentColor.opacity(0.16))
                 .overlay(
                     keyShape
-                        .strokeBorder(Color.accentColor.opacity(0.82), lineWidth: 1.8)
+                        .strokeBorder(Color.accentColor.opacity(0.82), lineWidth: 1.6)
                 )
-                .shadow(color: Color.accentColor.opacity(0.24), radius: 7, y: 2)
         }
     }
 
@@ -119,8 +119,7 @@ struct KeyButton: View, Equatable {
     private var editingBorder: some View {
         if isEditing {
             keyShape
-                .strokeBorder(Color.accentColor.opacity(0.88), lineWidth: 2)
-                .shadow(color: Color.accentColor.opacity(0.30), radius: 8)
+                .strokeBorder(Color.accentColor, lineWidth: 1.8)
         }
     }
 
@@ -165,19 +164,23 @@ private struct KeyMenuSourceView: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {
         registry.register(nsView, forKeyCode: keyCode)
     }
-
-    static func dismantleNSView(_ nsView: NSView, coordinator: ()) {
-        // NSMapTable holds weak references, so view deallocation automatically clears the entry.
-    }
 }
 
 private struct KeyLegendView: View {
     let key: KeyboardKey
+    let hasBadge: Bool
 
     var body: some View {
         Group {
             if key.usesCornerSymbolLegend {
                 cornerSymbolLegend
+            } else if hasBadge && key.isCompactCharacterKey {
+                // Anchor the key label cleanly in the bottom-left so it never collides with the action badge.
+                legendText(key.label, size: 11.5)
+                    .foregroundStyle(Color.primary.opacity(0.72))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .padding(.leading, 6)
+                    .padding(.bottom, 5)
             } else {
                 inlineLegend
                     .frame(
@@ -242,59 +245,38 @@ private struct KeyLegendView: View {
 extension KeyboardKey {
     var activeModifier: ModifierKey? {
         switch id {
-        case "control":
-            .control
-        case "option", "optionRight":
-            .option
-        case "commandLeft", "commandRight":
-            .command
-        case "shiftLeft", "shiftRight":
-            .shift
-        default:
-            nil
+        case "control": .control
+        case "option", "optionRight": .option
+        case "commandLeft", "commandRight": .command
+        case "shiftLeft", "shiftRight": .shift
+        default: nil
         }
+    }
+
+    fileprivate var isCompactCharacterKey: Bool {
+        systemImage == nil && modifierSymbol == nil && !isLeftAligned && !isRightAligned && id != "space"
     }
 
     fileprivate var systemImage: String? {
         switch id {
-        case "left":
-            "chevron.left"
-        case "down":
-            "chevron.down"
-        case "up":
-            "chevron.up"
-        case "right":
-            "chevron.right"
-        default:
-            nil
+        case "left": "chevron.left"
+        case "down": "chevron.down"
+        case "up": "chevron.up"
+        case "right": "chevron.right"
+        default: nil
         }
     }
 
     fileprivate var legendFontSize: CGFloat {
-        if systemImage != nil {
-            return 12
-        }
-
-        if modifierSymbol != nil && !usesCornerSymbolLegend {
-            return 11
-        }
-
-        if Self.longLegendKeyIDs.contains(id) {
-            return 12
-        }
-
-        return 14
+        if systemImage != nil { return 12 }
+        if modifierSymbol != nil && !usesCornerSymbolLegend { return 11 }
+        if Self.longLegendKeyIDs.contains(id) { return 12 }
+        return 13.5
     }
 
     fileprivate var labelAlignment: Alignment {
-        if isLeftAligned {
-            return .leading
-        }
-
-        if isRightAligned {
-            return .trailing
-        }
-
+        if isLeftAligned { return .leading }
+        if isRightAligned { return .trailing }
         return .center
     }
 

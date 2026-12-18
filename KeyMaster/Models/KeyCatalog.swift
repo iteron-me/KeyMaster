@@ -103,6 +103,21 @@ enum KeyCatalog {
         keysByKeyCode[keyCode]
     }
 
+    static func compactDisplayName(forKeyCode keyCode: Int, fallback: String) -> String {
+        switch keyCode {
+        case 123: "←"
+        case 124: "→"
+        case 125: "↓"
+        case 126: "↑"
+        case 36: "↩"
+        case 48: "⇥"
+        case 49: "Space"
+        case 51: "⌫"
+        case 53: "Esc"
+        default: fallback
+        }
+    }
+
     private static let displayNamesByKeyCode: [Int: String] = {
         var map: [Int: String] = [
             50: "`",

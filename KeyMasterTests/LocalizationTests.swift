@@ -26,7 +26,7 @@ final class LocalizationTests: XCTestCase {
             settings.language = original
             UserDefaults.standard.set(preference, forKey: AppLanguage.preferenceKey)
         }
-        let invocation = ToolInvocation(toolID: PomodoroTool().id, displayName: "Pomodoro Timer")
+        let invocation = ToolInvocation(toolID: ScreenshotAreaTool().id, displayName: "Area Screenshot")
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         let stored = try encoder.encode(invocation)
@@ -35,7 +35,7 @@ final class LocalizationTests: XCTestCase {
         settings.language = .english
         XCTAssertEqual(L10n.string("Settings"), "Settings")
         withObservationTracking {
-            XCTAssertEqual(invocation.localizedDisplayName, "Pomodoro")
+            XCTAssertEqual(invocation.localizedDisplayName, "Screenshot")
         } onChange: {
             changed.withLock { $0 = true }
         }
@@ -43,21 +43,17 @@ final class LocalizationTests: XCTestCase {
         settings.language = .simplifiedChinese
         XCTAssertTrue(changed.withLock { $0 })
         XCTAssertEqual(L10n.string("Settings"), "设置")
-        XCTAssertEqual(invocation.localizedDisplayName, "番茄钟")
+        XCTAssertEqual(invocation.localizedDisplayName, "截图")
         XCTAssertEqual(try encoder.encode(invocation), stored)
         XCTAssertEqual(UserDefaults.standard.string(forKey: AppLanguage.preferenceKey), "zh-Hans")
         let count = 12
         let title = "辅助功能"
-        XCTAssertEqual(L10n.string("\(count) Todos"), "12 项待办")
+        XCTAssertEqual(L10n.string("\(count) Rules"), "12 条规则")
         XCTAssertEqual(L10n.string("Grant \(title) permission"), "授予辅助功能权限")
-        XCTAssertEqual(
-            CalendarTodoLayout.monthTitle(CalendarTodoDay(year: 2026, month: 11, day: 11)),
-            "十一月"
-        )
 
         settings.language = .english
-        XCTAssertEqual(invocation.localizedDisplayName, "Pomodoro")
-        XCTAssertEqual(CalendarTodoLayout.monthTitle(CalendarTodoDay(year: 2026, month: 11, day: 11)), "November")
+        XCTAssertEqual(invocation.localizedDisplayName, "Screenshot")
+        XCTAssertEqual(L10n.string("\(count) Rules"), "12 Rules")
     }
 
     func testBothLanguagesShipTheSameKeysAndFormatArguments() throws {

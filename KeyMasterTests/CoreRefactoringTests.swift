@@ -84,16 +84,48 @@ final class CoreRefactoringTests: XCTestCase {
         XCTAssertNotEqual(k1, k3)
     }
 
-    func testToolRegistrySeparatesMenuPlacementAndPickerVisibility() {
+    func testToolRegistryExposesFocusedCoreToolsAndWindowManagement() {
         let registry = ToolRegistry()
 
-        XCTAssertTrue(registry.primaryMenuTools.contains { $0.id == CalendarTodoTool().id })
-        XCTAssertTrue(registry.primaryMenuTools.contains { $0.id == PomodoroTool().id })
-        XCTAssertFalse(registry.tools.contains { $0.id == WindowManagementOperation.toolID })
+        XCTAssertEqual(
+            Set(registry.tools.map(\.id)),
+            Set([
+                ScreenshotAreaTool().id,
+                ScreenNavigationTool().id,
+                ApplicationCommandPaletteTool().id
+            ])
+        )
         XCTAssertNotNil(registry.tool(for: WindowManagementOperation.toolID))
 
         let leftHalf = WindowManagementOperation.leftHalf.invocation
         XCTAssertEqual(leftHalf.localizedDisplayName, WindowManagementOperation.leftHalf.title)
+    }
+
+    func testAppAppearanceDefaultsPersistsAndMapsNSAppearance() throws {
+        let suiteName = "app.keymaster.tests.appearance.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        XCTAssertEqual(AppAppearance.initialAppearance(defaults: defaults), .system)
+        XCTAssertNil(AppAppearance.system.nsAppearance)
+
+        defaults.set(AppAppearance.light.rawValue, forKey: AppAppearance.preferenceKey)
+        XCTAssertEqual(AppAppearance.initialAppearance(defaults: defaults), .light)
+        XCTAssertEqual(AppAppearance.light.nsAppearance?.name, .aqua)
+
+        defaults.set(AppAppearance.dark.rawValue, forKey: AppAppearance.preferenceKey)
+        XCTAssertEqual(AppAppearance.initialAppearance(defaults: defaults), .dark)
+        XCTAssertEqual(AppAppearance.dark.nsAppearance?.name, .darkAqua)
+
+        defaults.set("invalid", forKey: AppAppearance.preferenceKey)
+        XCTAssertEqual(AppAppearance.initialAppearance(defaults: defaults), .system)
+    }
+
+    func testKeyStrokeDisplayTitleUsesArrowSymbols() {
+        let cmdLeft = KeyStroke(modifiers: [.command], keyCode: 123, keyDisplayName: "left")
+        let shiftCmdRight = KeyStroke(modifiers: [.shift, .command], keyCode: 124, keyDisplayName: "right")
+        XCTAssertEqual(cmdLeft.displayTitle, "⌘ ←")
+        XCTAssertEqual(shiftCmdRight.displayTitle, "⇧ ⌘ →")
     }
 
     func testScreenshotPixelSamplerReadsExactPixels() throws {

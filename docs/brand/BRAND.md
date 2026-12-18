@@ -18,15 +18,13 @@ Short description:
 
 ## Icon Direction
 
-The app icon uses two offset keycaps to represent a keyboard shortcut directly. A white Command key sits in front of a green `K` key, combining the macOS shortcut language with the KeyMaster initial in a compact composition.
+The app icon and menu bar icon share the exact same minimalist mark: a rounded keycap bearing a crisp knocked-out uppercase `K`, paired with a subtle horizontal base bar underneath.
 
-The dark rounded-square base, restrained depth, and limited charcoal, white, and green palette keep the icon readable in the Dock, Finder, and small menu contexts without depicting a full keyboard.
+- **App Icon**: Standard macOS `1024×1024` transparent canvas with an `824×824` dark obsidian continuous rounded-square, centering the pure-white `K` keycap and horizontal base bar.
+- **Menu Bar Icon**: `18×18pt` vector template silhouette (`isTemplate = true`) of the identical `K` keycap and base bar, automatically adapting to light and dark macOS menu bars.
 
-## Generated Icon Source
+## Icon Assets
 
-- Source PNG: `docs/brand/keymaster-app-icon-source.png`
+- Master PNG (`1024×1024`, RGBA): `docs/brand/keymaster-app-icon-source.png`
 - Xcode asset catalog: `KeyMaster/Resources/Assets.xcassets/AppIcon.appiconset`
-
-Generation prompt summary:
-
-> macOS app icon for KeyMaster / 键盘侠, two compact offset keycaps for Command and K, dark charcoal rounded-square base, white primary key, green accent key.
+- Menu bar vector icon: `KeyMasterApplicationDelegate.makeMenuBarIconImage()`

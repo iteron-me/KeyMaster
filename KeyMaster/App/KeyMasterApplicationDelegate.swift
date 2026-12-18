@@ -1,18 +1,24 @@
 import AppKit
 import Combine
-import ServiceManagement
 import SwiftUI
 
 @MainActor
-final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate {
+final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var appState = AppState()
-    private lazy var panelController = MainPanelController(appState: appState)
     private lazy var transferCoordinator = ConfigurationTransferCoordinator(appState: appState)
+    private lazy var panelController = MainPanelController(
+        appState: appState,
+        openSettings: { [weak self] in
+            self?.showSettings()
+        }
+    )
     private var statusItem: NSStatusItem?
     private var statusItemCancellables = Set<AnyCancellable>()
     private var lastStatusPresentation: StatusBarPresentation?
+    private lazy var menuBarIconImage: NSImage = Self.makeMenuBarIconImage()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        AppearanceSettings.shared.apply()
         configureStatusItem()
         observeStatusItemState()
         UpdateController.shared.scheduleAutomaticChecks()
@@ -52,34 +58,79 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate {
         }
         lastStatusPresentation = presentation
 
-        let image = NSImage(
-            systemSymbolName: presentation.symbolName,
-            accessibilityDescription: presentation.accessibilityDescription
-        )
-        image?.isTemplate = true
-        button.image = image
-        button.imagePosition = presentation.title.isEmpty ? .imageOnly : .imageLeading
-        button.title = presentation.title
-        button.font = presentation.title.isEmpty
-            ? .systemFont(ofSize: NSFont.systemFontSize)
-            : .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        button.image = menuBarIconImage
+        button.imagePosition = .imageOnly
+        button.title = ""
         button.toolTip = presentation.accessibilityDescription
     }
 
     private func currentStatusPresentation() -> StatusBarPresentation {
-        if let statusTitle = PomodoroTimer.shared.statusItemTitle {
-            return StatusBarPresentation(
-                symbolName: PomodoroTimer.shared.statusItemSystemImage,
-                title: statusTitle,
-                accessibilityDescription: PomodoroTimer.shared.statusItemAccessibilityDescription
-            )
-        }
-
-        return StatusBarPresentation(
-            symbolName: appState.isEngineRunning ? "keyboard.badge.eye" : "keyboard",
-            title: "",
+        StatusBarPresentation(
             accessibilityDescription: "KeyMaster"
         )
+    }
+
+    private static func makeMenuBarIconImage() -> NSImage {
+        let size = NSSize(width: 18, height: 18)
+        let image = NSImage(size: size, flipped: true) { _ in
+            guard let context = NSGraphicsContext.current?.cgContext else {
+                return false
+            }
+
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
+
+            // Sculpted rounded keycap silhouette
+            let keycapRect = CGRect(x: 2.4, y: 2.1, width: 13.2, height: 12.6)
+            let keycapPath = CGPath(
+                roundedRect: keycapRect,
+                cornerWidth: 3.1,
+                cornerHeight: 3.1,
+                transform: nil
+            )
+            context.setFillColor(NSColor.black.cgColor)
+            context.addPath(keycapPath)
+            context.fillPath()
+
+            // Subtle keycap base line underneath for physical depth
+            context.setStrokeColor(NSColor.black.withAlphaComponent(0.55).cgColor)
+            context.setLineWidth(1.25)
+            context.setLineCap(.round)
+            context.move(to: CGPoint(x: 3.6, y: 15.8))
+            context.addLine(to: CGPoint(x: 14.4, y: 15.8))
+            context.strokePath()
+
+            // Punch out the exact same crisp architectural uppercase "K" used in AppIcon
+            context.setBlendMode(.clear)
+            context.setFillColor(NSColor.black.cgColor)
+            let kPath = CGMutablePath()
+            func pt(_ nx: CGFloat, _ ny: CGFloat) -> CGPoint {
+                CGPoint(
+                    x: keycapRect.minX + nx * keycapRect.width,
+                    y: keycapRect.minY + (1 - ny) * keycapRect.height
+                )
+            }
+            kPath.move(to: pt(0.305, 0.78))
+            kPath.addLine(to: pt(0.420, 0.78))
+            kPath.addLine(to: pt(0.420, 0.535))
+            kPath.addLine(to: pt(0.620, 0.78))
+            kPath.addLine(to: pt(0.750, 0.78))
+            kPath.addLine(to: pt(0.525, 0.520))
+            kPath.addLine(to: pt(0.765, 0.22))
+            kPath.addLine(to: pt(0.625, 0.22))
+            kPath.addLine(to: pt(0.455, 0.450))
+            kPath.addLine(to: pt(0.420, 0.410))
+            kPath.addLine(to: pt(0.420, 0.22))
+            kPath.addLine(to: pt(0.305, 0.22))
+            kPath.closeSubpath()
+            context.addPath(kPath)
+            context.fillPath()
+
+            context.endTransparencyLayer()
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "KeyMaster"
+        return image
     }
 
     private func observeStatusItemState() {
@@ -92,17 +143,6 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate {
                 self?.updateStatusItemState()
             }
             .store(in: &statusItemCancellables)
-
-        Publishers.CombineLatest3(
-            PomodoroTimer.shared.$mode,
-            PomodoroTimer.shared.$phase,
-            PomodoroTimer.shared.$remainingSeconds
-        )
-        .receive(on: DispatchQueue.main)
-        .sink { [weak self] _, _, _ in
-            self?.updateStatusItemState()
-        }
-        .store(in: &statusItemCancellables)
     }
 
     @objc
@@ -116,7 +156,7 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showConfigurationMenu() {
-        guard let button = statusItem?.button else {
+        guard let statusItem, let button = statusItem.button else {
             return
         }
 
@@ -124,49 +164,49 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate {
 
         let menu = NSMenu()
         menu.autoenablesItems = false
+        menu.delegate = self
 
         if let bannerItem = makeTopLevelUpdateMenuItem() {
             menu.addItem(bannerItem)
             menu.addItem(.separator())
         }
 
-        for tool in ToolRegistry.shared.primaryMenuTools {
-            menu.addItem(makeToolMenuItem(for: tool))
+        if let permissionsItem = makePermissionsMenuItem() {
+            menu.addItem(permissionsItem)
+            menu.addItem(.separator())
         }
 
-        let moreToolsMenu = NSMenu(title: L10n.string("More Tools"))
-        moreToolsMenu.autoenablesItems = false
-        for tool in ToolRegistry.shared.secondaryMenuTools {
-            moreToolsMenu.addItem(makeToolMenuItem(for: tool))
-        }
-
-        let windowManagementItem = NSMenuItem(
-            title: L10n.string("Window Management..."),
-            action: #selector(showWindowManagement),
+        let keyboardItem = NSMenuItem(
+            title: L10n.string("Open Keyboard Panel"),
+            action: #selector(openKeyboardPanel),
             keyEquivalent: ""
         )
-        windowManagementItem.image = NSImage(
-            systemSymbolName: "rectangle.split.2x1",
-            accessibilityDescription: L10n.string("Window Management")
-        )
-        windowManagementItem.target = self
-        windowManagementItem.isEnabled = true
-        moreToolsMenu.addItem(windowManagementItem)
+        keyboardItem.image = NSImage(systemSymbolName: "keyboard", accessibilityDescription: keyboardItem.title)
+        keyboardItem.target = self
+        menu.addItem(keyboardItem)
 
-        let moreToolsItem = NSMenuItem(
-            title: moreToolsMenu.title,
-            action: nil,
+        let screenshotTool = ScreenshotAreaTool()
+        let screenshotItem = NSMenuItem(
+            title: screenshotTool.title,
+            action: #selector(runScreenshot),
             keyEquivalent: ""
         )
-        moreToolsItem.image = NSImage(
-            systemSymbolName: "wrench.and.screwdriver",
-            accessibilityDescription: moreToolsMenu.title
-        )
-        moreToolsItem.submenu = moreToolsMenu
-        menu.addItem(moreToolsItem)
+        screenshotItem.image = NSImage(systemSymbolName: screenshotTool.systemImage, accessibilityDescription: screenshotTool.title)
+        screenshotItem.target = self
+        menu.addItem(screenshotItem)
+
         menu.addItem(.separator())
 
-        menu.addItem(makeSettingsMenuItem())
+        let settingsItem = NSMenuItem(
+            title: L10n.string("Settings..."),
+            action: #selector(openSettingsFromMenu),
+            keyEquivalent: ","
+        )
+        settingsItem.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: settingsItem.title)
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+
+        menu.addItem(makeUpdateMenuItem())
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(
@@ -177,168 +217,29 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate {
         quitItem.target = NSApp
         menu.addItem(quitItem)
 
-        let menuOrigin = NSPoint(
-            x: button.bounds.minX,
-            y: button.isFlipped ? button.bounds.maxY + 6 : button.bounds.minY - 6
-        )
-        menu.popUp(positioning: nil, at: menuOrigin, in: button)
+        // Attach temporarily to NSStatusItem so AppKit positions the menu natively
+        // flush below the menu bar (no stray scroll arrow at the top).
+        statusItem.menu = menu
+        button.performClick(nil)
     }
 
-    private func makeSettingsMenuItem() -> NSMenuItem {
-        let settingsMenu = NSMenu(title: L10n.string("Settings"))
-        settingsMenu.autoenablesItems = false
+    func menuDidClose(_ menu: NSMenu) {
+        statusItem?.menu = nil
+    }
 
-        let launchAtLoginItem = NSMenuItem(
-            title: L10n.string("Launch at Login"),
-            action: #selector(toggleLaunchAtLogin),
-            keyEquivalent: ""
-        )
-        launchAtLoginItem.target = self
-        launchAtLoginItem.state = launchAtLoginMenuItemState
-        settingsMenu.addItem(launchAtLoginItem)
-        settingsMenu.addItem(.separator())
-
-        let languageMenu = NSMenu(title: L10n.string("Language"))
-        for language in AppLanguage.allCases {
-            let item = NSMenuItem(
-                title: language.title,
-                action: #selector(selectLanguage(_:)),
-                keyEquivalent: ""
-            )
-            item.target = self
-            item.representedObject = language.rawValue
-            item.state = LanguageSettings.shared.language == language ? .on : .off
-            languageMenu.addItem(item)
+    private func makePermissionsMenuItem() -> NSMenuItem? {
+        guard !appState.permissionStatus.canRunShortcutEngine else {
+            return nil
         }
-        let languageItem = NSMenuItem(title: languageMenu.title, action: nil, keyEquivalent: "")
-        languageItem.submenu = languageMenu
-        settingsMenu.addItem(languageItem)
-        settingsMenu.addItem(.separator())
-
-        let importItem = NSMenuItem(
-            title: L10n.string("Import Configuration..."),
-            action: #selector(importConfiguration),
-            keyEquivalent: ""
-        )
-        importItem.image = NSImage(
-            systemSymbolName: "square.and.arrow.down",
-            accessibilityDescription: L10n.string("Import Configuration")
-        )
-        importItem.target = self
-        importItem.isEnabled = true
-        settingsMenu.addItem(importItem)
-
-        let exportItem = NSMenuItem(
-            title: L10n.string("Export Configuration..."),
-            action: #selector(exportConfiguration),
-            keyEquivalent: ""
-        )
-        exportItem.image = NSImage(
-            systemSymbolName: "square.and.arrow.up",
-            accessibilityDescription: L10n.string("Export Configuration")
-        )
-        exportItem.target = self
-        exportItem.isEnabled = true
-        settingsMenu.addItem(exportItem)
-        settingsMenu.addItem(.separator())
-
-        settingsMenu.addItem(makeSettingsUpdateMenuItem())
-
-        let versionItem = NSMenuItem(
-            title: L10n.string("Version \(AppUpdater.currentVersion)"),
-            action: nil,
-            keyEquivalent: ""
-        )
-        versionItem.isEnabled = false
-        settingsMenu.addItem(versionItem)
-
-        let settingsItem = NSMenuItem(
-            title: settingsMenu.title,
-            action: nil,
-            keyEquivalent: ""
-        )
-        settingsItem.image = NSImage(
-            systemSymbolName: "gearshape",
-            accessibilityDescription: settingsMenu.title
-        )
-        settingsItem.submenu = settingsMenu
-        return settingsItem
-    }
-
-    private func makeToolMenuItem(for tool: any KeyMasterTool) -> NSMenuItem {
-        let shortcuts = Set(appState.rules.compactMap { rule -> String? in
-            guard rule.isEnabled,
-                  case .runTool(let invocation) = rule.action,
-                  invocation.toolID == tool.id
-            else {
-                return nil
-            }
-            return rule.trigger.displayTitle
-        }).sorted()
 
         let item = NSMenuItem(
-            title: tool.title,
-            action: #selector(runToolFromMenu(_:)),
+            title: L10n.string("Permissions Required..."),
+            action: #selector(openSettingsFromMenu),
             keyEquivalent: ""
         )
-        item.image = NSImage(
-            systemSymbolName: tool.systemImage,
-            accessibilityDescription: tool.title
-        )
-        item.toolTip = shortcuts.isEmpty
-            ? tool.subtitle
-            : tool.subtitle + "\n" + L10n.string("Shortcuts: \(shortcuts.joined(separator: ", "))")
-        item.representedObject = tool.defaultInvocation
+        item.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: item.title)
         item.target = self
         return item
-    }
-
-    @objc
-    private func selectLanguage(_ sender: NSMenuItem) {
-        guard let value = sender.representedObject as? String,
-              let language = AppLanguage(rawValue: value)
-        else {
-            return
-        }
-
-        LanguageSettings.shared.language = language
-        lastStatusPresentation = nil
-        updateStatusItemState()
-    }
-
-    @objc
-    private func runToolFromMenu(_ sender: NSMenuItem) {
-        guard let invocation = sender.representedObject as? ToolInvocation else {
-            return
-        }
-
-        Task {
-            do {
-                try await ToolRegistry.shared.run(invocation)
-            } catch {
-                showErrorAlert(title: L10n.string("Unable to Run Tool"), error: error)
-            }
-        }
-    }
-
-    @objc
-    private func showWindowManagement() {
-        WindowManagementWindowController.shared.show(appState: appState)
-    }
-
-    @objc
-    private func exportConfiguration() {
-        transferCoordinator.exportConfiguration()
-    }
-
-    @objc
-    private func importConfiguration() {
-        transferCoordinator.importConfiguration()
-    }
-
-    @objc
-    private func handleUpdateMenuItem() {
-        UpdateController.shared.performMenuAction()
     }
 
     private func makeTopLevelUpdateMenuItem() -> NSMenuItem? {
@@ -349,12 +250,8 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate {
                 action: #selector(handleUpdateMenuItem),
                 keyEquivalent: ""
             )
-            item.image = NSImage(
-                systemSymbolName: "arrow.down.circle.fill",
-                accessibilityDescription: item.title
-            )
+            item.image = NSImage(systemSymbolName: "arrow.down.circle.fill", accessibilityDescription: item.title)
             item.target = self
-            item.isEnabled = true
             return item
         case .ready(let prepared):
             let item = NSMenuItem(
@@ -362,19 +259,15 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate {
                 action: #selector(handleUpdateMenuItem),
                 keyEquivalent: ""
             )
-            item.image = NSImage(
-                systemSymbolName: "arrow.clockwise.circle.fill",
-                accessibilityDescription: item.title
-            )
+            item.image = NSImage(systemSymbolName: "arrow.clockwise.circle.fill", accessibilityDescription: item.title)
             item.target = self
-            item.isEnabled = true
             return item
         case .idle, .checking, .downloading:
             return nil
         }
     }
 
-    private func makeSettingsUpdateMenuItem() -> NSMenuItem {
+    private func makeUpdateMenuItem() -> NSMenuItem {
         let title: String
         let symbol: String
         let enabled: Bool
@@ -413,46 +306,37 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate {
         return item
     }
 
-    private var launchAtLoginMenuItemState: NSControl.StateValue {
-        switch SMAppService.mainApp.status {
-        case .enabled: .on
-        case .requiresApproval: .mixed
-        case .notFound, .notRegistered: .off
-        @unknown default: .off
+    @objc
+    private func openKeyboardPanel() {
+        panelController.show()
+    }
+
+    @objc
+    private func runScreenshot() {
+        Task {
+            try? await ToolRegistry.shared.run(ScreenshotAreaTool().defaultInvocation)
         }
     }
 
     @objc
-    private func toggleLaunchAtLogin() {
-        let service = SMAppService.mainApp
-        do {
-            switch service.status {
-            case .enabled:
-                try service.unregister()
-            case .requiresApproval:
-                SMAppService.openSystemSettingsLoginItems()
-            case .notFound, .notRegistered:
-                try service.register()
-            @unknown default:
-                try service.register()
-            }
-        } catch {
-            showErrorAlert(title: L10n.string("Unable to Update Launch at Login"), error: error)
-        }
+    private func openSettingsFromMenu() {
+        showSettings()
     }
 
-    private func showErrorAlert(title: String, error: Error) {
-        let alert = NSAlert()
-        alert.alertStyle = .critical
-        alert.messageText = title
-        alert.informativeText = error.localizedDescription
-        alert.addButton(withTitle: L10n.string("OK"))
-        alert.runModal()
+    @objc
+    private func handleUpdateMenuItem() {
+        UpdateController.shared.performMenuAction()
+    }
+
+    private func showSettings() {
+        panelController.close()
+        SettingsWindowController.shared.show(
+            appState: appState,
+            transferCoordinator: transferCoordinator
+        )
     }
 }
 
 private struct StatusBarPresentation: Equatable {
-    let symbolName: String
-    let title: String
     let accessibilityDescription: String
 }

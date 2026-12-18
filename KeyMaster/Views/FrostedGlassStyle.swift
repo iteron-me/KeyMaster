@@ -7,8 +7,10 @@ enum FrostedGlassStyle {
 }
 
 struct FrostedGlassPanelModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+
     let cornerRadius: CGFloat
-    let tint: Color
+    let tint: Color?
     let isElevated: Bool
     let usesMaterial: Bool
     let showsShadow: Bool
@@ -16,6 +18,7 @@ struct FrostedGlassPanelModifier: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let resolvedTint = tint ?? (colorScheme == .dark ? .black.opacity(0.10) : .black.opacity(0.055))
         let panel = content
             .background {
                 if usesMaterial {
@@ -24,12 +27,12 @@ struct FrostedGlassPanelModifier: ViewModifier {
                         .allowsHitTesting(false)
                 } else {
                     shape
-                        .fill(Color(nsColor: .windowBackgroundColor).opacity(0.86))
+                        .fill(Color(nsColor: .windowBackgroundColor).opacity(0.88))
                         .allowsHitTesting(false)
                 }
 
                 shape
-                    .fill(tint)
+                    .fill(resolvedTint)
                     .allowsHitTesting(false)
             }
             .overlay(highlight(for: shape))
@@ -37,7 +40,7 @@ struct FrostedGlassPanelModifier: ViewModifier {
         if showsShadow {
             panel
                 .shadow(
-                    color: .black.opacity(isElevated ? 0.10 : 0.04),
+                    color: .black.opacity(isElevated ? 0.14 : 0.06),
                     radius: isElevated ? 16 : 8,
                     y: isElevated ? 8 : 4
                 )
@@ -47,14 +50,24 @@ struct FrostedGlassPanelModifier: ViewModifier {
     }
 
     private func highlight(for shape: RoundedRectangle) -> some View {
-        shape
+        let colors: [Color] = if colorScheme == .dark {
+            [
+                .white.opacity(0.26),
+                .white.opacity(0.10),
+                .black.opacity(0.20)
+            ]
+        } else {
+            [
+                .white.opacity(0.68),
+                .white.opacity(0.22),
+                .black.opacity(0.09)
+            ]
+        }
+
+        return shape
             .strokeBorder(
                 LinearGradient(
-                    colors: [
-                        .white.opacity(0.58),
-                        .white.opacity(0.16),
-                        .black.opacity(0.08)
-                    ],
+                    colors: colors,
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 ),
@@ -65,11 +78,14 @@ struct FrostedGlassPanelModifier: ViewModifier {
 }
 
 struct KeyboardKeySurfaceModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+
     let isPressed: Bool
     let isHovered: Bool
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: FrostedGlassStyle.keyRadius, style: .continuous)
+        let isDark = colorScheme == .dark
 
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -82,22 +98,43 @@ struct KeyboardKeySurfaceModifier: ViewModifier {
             .overlay {
                 if isHovered {
                     shape
-                        .fill(Color.primary.opacity(0.045))
+                        .fill(Color.primary.opacity(isDark ? 0.06 : 0.04))
                         .allowsHitTesting(false)
                 }
             }
             .overlay {
-                shape
-                    .strokeBorder(
-                        Color.primary.opacity(isPressed || isHovered ? 0.22 : 0.12),
-                        lineWidth: isHovered ? 1.4 : 1
-                    )
-                    .allowsHitTesting(false)
+                if isDark {
+                    shape
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [
+                                    .white.opacity(isPressed || isHovered ? 0.28 : 0.18),
+                                    .white.opacity(isPressed || isHovered ? 0.14 : 0.08),
+                                    .black.opacity(0.26)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: isHovered ? 1.3 : 1
+                        )
+                        .allowsHitTesting(false)
+                } else {
+                    shape
+                        .strokeBorder(
+                            Color.black.opacity(isPressed || isHovered ? 0.20 : 0.11),
+                            lineWidth: isHovered ? 1.3 : 1
+                        )
+                        .allowsHitTesting(false)
+                }
             }
             .shadow(
-                color: isHovered && !isPressed ? .black.opacity(0.10) : .clear,
-                radius: isHovered && !isPressed ? 5 : 0,
-                y: isHovered && !isPressed ? 2 : 0
+                color: .black.opacity(
+                    isHovered && !isPressed
+                        ? (isDark ? 0.36 : 0.12)
+                        : (isDark ? 0.24 : 0.07)
+                ),
+                radius: isHovered && !isPressed ? 5.5 : (isDark ? 2 : 1.5),
+                y: isHovered && !isPressed ? 2.5 : 1
             )
             .offset(y: isPressed ? 1 : (isHovered ? -1 : 0))
             .scaleEffect(isPressed ? 0.985 : (isHovered ? 1.012 : 1))
@@ -107,7 +144,7 @@ struct KeyboardKeySurfaceModifier: ViewModifier {
 extension View {
     func frostedGlassPanel(
         cornerRadius: CGFloat = FrostedGlassStyle.panelRadius,
-        tint: Color = .white.opacity(0.07),
+        tint: Color? = nil,
         isElevated: Bool = false,
         usesMaterial: Bool = false,
         showsShadow: Bool = true

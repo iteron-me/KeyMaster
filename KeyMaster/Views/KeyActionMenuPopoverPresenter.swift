@@ -51,11 +51,10 @@ final class KeyActionMenuPopoverPresenter: NSObject, NSWindowDelegate {
         closeHandler = close
         isClosing = false
 
-        let contentSize = Self.contentSize()
+        let contentSize = ActionMenuMetrics.windowSize
         let placement = Self.placement(for: sourceView, in: parentWindow, contentSize: contentSize)
         let rootView = KeyActionMenuContent(
             key: key,
-            placementEdge: placement.edge,
             initialModifiers: initialModifiers,
             close: { [weak self] in
                 self?.close()
@@ -222,14 +221,6 @@ final class KeyActionMenuPopoverPresenter: NSObject, NSWindowDelegate {
         )
 
         return Placement(frame: NSRect(origin: clampedOrigin, size: contentSize), edge: edge)
-    }
-
-    private static func contentSize() -> NSSize {
-        NSSize(
-            width: ActionMenuMetrics.totalWidth + ActionMenuMetrics.contentPadding * 2,
-            height: ActionMenuMetrics.maxHeight(toolCount: ActionMenuMetrics.totalToolRowCount)
-                + ActionMenuMetrics.contentPadding * 2
-        )
     }
 
     private static let spacing: CGFloat = 8

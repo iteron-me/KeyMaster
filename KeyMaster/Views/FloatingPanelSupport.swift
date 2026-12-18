@@ -24,6 +24,7 @@ final class FloatingPanel: NSPanel {
         hasShadow = false
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
+        AppearanceSettings.shared.apply(to: self)
     }
 
     override var canBecomeKey: Bool { true }

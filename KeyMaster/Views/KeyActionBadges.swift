@@ -2,6 +2,8 @@ import AppKit
 import SwiftUI
 
 struct PermissionOverlayView: View {
+    @Environment(\.colorScheme) private var colorScheme
+
     let status: PermissionStatus
     let requestAccessibility: () -> Void
     let requestInputMonitoring: () -> Void
@@ -13,7 +15,7 @@ struct PermissionOverlayView: View {
                     .fill(.ultraThinMaterial)
                     .overlay(
                         RoundedRectangle(cornerRadius: FrostedGlassStyle.panelRadius, style: .continuous)
-                            .fill(Color.black.opacity(0.18))
+                            .fill(colorScheme == .dark ? Color.black.opacity(0.28) : Color.white.opacity(0.32))
                     )
 
                 VStack(spacing: 18) {
@@ -111,205 +113,95 @@ private struct PermissionRequirementRow: View {
     }
 }
 
+extension KeyAction {
+    var accentTint: Color {
+        switch self {
+        case .openApp: .accentColor
+        case .openURL: .green
+        case .runCommand: .teal
+        case .runTool, .lockScreen: .orange
+        case .sendKeyStroke: .purple
+        }
+    }
+}
+
 struct ActionBadge: View {
+    @Environment(\.colorScheme) private var colorScheme
     let action: KeyAction
 
     var body: some View {
         switch action {
         case .openApp(let bundleIdentifier, _):
-            appBadge(bundleIdentifier: bundleIdentifier)
+            AppIconView(bundleIdentifier: bundleIdentifier, size: 17)
+                .frame(width: 20, height: 20)
+                .background(
+                    Color(nsColor: .controlBackgroundColor).opacity(0.94),
+                    in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
+                }
         case .openURL(let name, _):
-            labelBadge(
-                systemImage: ActionKind.url.systemImage,
-                text: name,
-                tint: .green
-            )
+            compactPill(systemImage: "globe", text: name, tint: action.accentTint)
         case .runCommand(let name, _):
-            labelBadge(
-                systemImage: ActionKind.command.systemImage,
-                text: name,
-                tint: .orange
-            )
+            compactPill(systemImage: "terminal", text: name, tint: action.accentTint)
         case .runTool(let invocation):
-            labelBadge(
-                systemImage: ToolRegistry.shared.tool(for: invocation.toolID)?.systemImage ?? "wrench.and.screwdriver.fill",
+            compactPill(
+                systemImage: ToolRegistry.shared.tool(for: invocation.toolID)?.systemImage ?? "sparkles",
                 text: invocation.localizedDisplayName,
-                tint: .orange
+                tint: action.accentTint
             )
         case .lockScreen:
-            labelBadge(
-                systemImage: "lock.fill",
-                text: action.displayTitle,
-                tint: .orange
-            )
+            compactPill(systemImage: "lock.fill", text: action.displayTitle, tint: action.accentTint)
         case .sendKeyStroke(let keyStroke):
-            labelBadge(
-                systemImage: ActionKind.mapping.systemImage,
-                text: keyStroke.displayTitle,
-                tint: .purple
-            )
+            compactPill(systemImage: nil, text: keyStroke.displayTitle, tint: action.accentTint)
         }
     }
 
-    private func appBadge(bundleIdentifier: String) -> some View {
-        AppIconView(bundleIdentifier: bundleIdentifier, size: 16)
-            .frame(width: 20, height: 20)
-            .background(Color(nsColor: .controlBackgroundColor).opacity(0.88), in: Circle())
-            .overlay(
-                Circle()
-                    .strokeBorder(Color.white.opacity(0.62), lineWidth: 0.8)
-            )
-    }
-
-    private func labelBadge(
-        systemImage: String,
-        text: String,
-        tint: Color
-    ) -> some View {
+    private func compactPill(systemImage: String?, text: String, tint: Color) -> some View {
         HStack(spacing: 2) {
-            Image(systemName: systemImage)
-                .font(.system(size: 7, weight: .bold))
-                .frame(width: 8)
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.system(size: 7, weight: .bold))
+                    .frame(width: 8)
+            }
 
             Text(text.badgeAbbreviation)
                 .font(.system(size: 8, weight: .bold, design: .rounded))
                 .lineLimit(1)
-                .minimumScaleFactor(0.72)
+                .minimumScaleFactor(0.75)
         }
         .foregroundStyle(.white)
-        .frame(width: 30, height: 18)
-        .background(tint.gradient, in: Capsule())
-        .overlay(
-            Capsule()
-                .strokeBorder(Color.white.opacity(0.56), lineWidth: 0.8)
-        )
-    }
-}
-
-struct ActiveModifierWatermark: View {
-    let modifiers: Set<ModifierKey>
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        ZStack {
-            ForEach(Self.outlineOffsets.indices, id: \.self) { index in
-                let offset = Self.outlineOffsets[index]
-
-                watermarkText
-                    .foregroundStyle(outlineColor)
-                    .offset(x: offset.x, y: offset.y)
-            }
-
-            watermarkText
-                .foregroundStyle(fillColor)
+        .padding(.horizontal, 4.5)
+        .frame(minWidth: 22, maxWidth: 32)
+        .frame(height: 16.5)
+        .background(tint.gradient, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.18 : 0.30), lineWidth: 0.75)
         }
-        .compositingGroup()
-        .shadow(color: shadowColor, radius: 5, y: 2)
-        .opacity(0.92)
-        .lineLimit(1)
-        .minimumScaleFactor(0.7)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(modifiers.displayTitle)
     }
-
-    private var watermarkText: some View {
-        Text(modifiers.displaySymbols)
-            .font(.system(size: 34, weight: .bold, design: .rounded))
-            .accessibilityLabel(modifiers.displayTitle)
-    }
-
-    private var fillColor: Color {
-        colorScheme == .dark ? Color.white.opacity(0.46) : Color.black.opacity(0.30)
-    }
-
-    private var outlineColor: Color {
-        colorScheme == .dark ? Color.black.opacity(0.34) : Color.white.opacity(0.64)
-    }
-
-    private var shadowColor: Color {
-        colorScheme == .dark ? Color.black.opacity(0.24) : Color.black.opacity(0.08)
-    }
-
-    private static let outlineOffsets: [CGPoint] = [
-        CGPoint(x: -1, y: -1),
-        CGPoint(x: 0, y: -1),
-        CGPoint(x: 1, y: -1),
-        CGPoint(x: -1, y: 0),
-        CGPoint(x: 1, y: 0),
-        CGPoint(x: -1, y: 1),
-        CGPoint(x: 0, y: 1),
-        CGPoint(x: 1, y: 1)
-    ]
 }
 
 struct RuleBadgeStack: View {
     let rules: [KeyRule]
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: -3) {
-            ForEach(visibleRules) { rule in
-                CompactActionBadge(action: rule.action)
+        HStack(spacing: 2) {
+            if let first = rules.first {
+                ActionBadge(action: first.action)
             }
-
-            if overflowCount > 0 {
-                OverflowRuleBadge(count: overflowCount)
+            if rules.count > 1 {
+                Text("+\(rules.count - 1)")
+                    .font(.system(size: 7.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 3)
+                    .frame(height: 15)
+                    .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
             }
         }
-        .frame(width: 28, alignment: .topTrailing)
-        .accessibilityLabel(accessibilityTitle)
-    }
-
-    private var visibleRules: [KeyRule] {
-        let limit = rules.count > Self.visibleRuleLimit ? Self.overflowVisibleRuleLimit : Self.visibleRuleLimit
-        return Array(rules.prefix(limit))
-    }
-
-    private var overflowCount: Int {
-        max(rules.count - visibleRules.count, 0)
-    }
-
-    private var accessibilityTitle: String {
-        L10n.string("\(rules.count) assigned actions")
-    }
-
-    private static let visibleRuleLimit = 3
-    private static let overflowVisibleRuleLimit = 2
-}
-
-private struct CompactActionBadge: View {
-    let action: KeyAction
-
-    var body: some View {
-        Text(action.displayTitle.badgeAbbreviation)
-            .font(.system(size: 7, weight: .bold, design: .rounded))
-            .foregroundStyle(.white)
-            .lineLimit(1)
-            .minimumScaleFactor(0.72)
-            .frame(width: 28, height: 14)
-            .background(action.kind.tint.gradient, in: Capsule())
-            .overlay(
-                Capsule()
-                    .strokeBorder(Color.white.opacity(0.58), lineWidth: 0.8)
-            )
-            .help(action.displayTitle)
-    }
-}
-
-private struct OverflowRuleBadge: View {
-    let count: Int
-
-    var body: some View {
-        Text("+\(count)")
-            .font(.system(size: 6.5, weight: .bold, design: .rounded))
-            .foregroundStyle(.white)
-            .lineLimit(1)
-            .minimumScaleFactor(0.72)
-            .frame(width: 16, height: 13)
-            .background(Color.secondary.gradient, in: Capsule())
-            .overlay(
-                Capsule()
-                    .strokeBorder(Color.white.opacity(0.56), lineWidth: 0.8)
-            )
+        .accessibilityLabel(L10n.string("\(rules.count) assigned actions"))
     }
 }
 

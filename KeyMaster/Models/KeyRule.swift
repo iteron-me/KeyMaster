@@ -87,13 +87,14 @@ struct KeyStroke: Codable, Equatable, Hashable, Sendable {
     }
 
     var displayTitle: String {
+        let keyLabel = KeyCatalog.compactDisplayName(forKeyCode: keyCode, fallback: keyDisplayName)
         let modifierSymbols = modifiers.displaySymbols
 
         if modifierSymbols.isEmpty {
-            return keyDisplayName
+            return keyLabel
         }
 
-        return "\(modifierSymbols) \(keyDisplayName)"
+        return "\(modifierSymbols) \(keyLabel)"
     }
 
     private enum CodingKeys: String, CodingKey {

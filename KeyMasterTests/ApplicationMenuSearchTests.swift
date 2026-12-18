@@ -131,10 +131,19 @@ final class ApplicationMenuSearchTests: XCTestCase {
         )
     }
 
-    func testCommandMenuGrowsToShowEveryBuiltInTool() {
-        XCTAssertEqual(ActionMenuMetrics.commandSubmenuHeight(toolCount: 3), 286)
-        XCTAssertEqual(ActionMenuMetrics.commandSubmenuHeight(toolCount: 4), 328)
-        XCTAssertEqual(ActionMenuMetrics.commandSubmenuHeight(toolCount: 7), 454)
+    func testActionEditorSelectsMatchingTabAndUsesCompactSingleCardSize() {
+        XCTAssertEqual(KeyActionEditorTab.initialTab(for: nil), .apps)
+        XCTAssertEqual(KeyActionEditorTab.initialTab(for: .openApp(bundleIdentifier: "com.apple.Safari", displayName: "Safari")), .apps)
+        XCTAssertEqual(KeyActionEditorTab.initialTab(for: .openURL(name: "Docs", url: "https://example.com")), .web)
+        XCTAssertEqual(KeyActionEditorTab.initialTab(for: .lockScreen), .actions)
+        XCTAssertEqual(KeyActionEditorTab.initialTab(for: .runTool(WindowManagementOperation.leftHalf.invocation)), .actions)
+        XCTAssertEqual(KeyActionEditorTab.initialTab(for: .runCommand(name: "Test", command: "echo hi")), .advanced)
+        XCTAssertEqual(
+            KeyActionEditorTab.initialTab(for: .sendKeyStroke(KeyStroke(modifiers: [.command], keyCode: 8, keyDisplayName: "C"))),
+            .advanced
+        )
+        XCTAssertEqual(ActionMenuMetrics.windowSize.width, 326)
+        XCTAssertEqual(ActionMenuMetrics.windowSize.height, 398)
     }
 
     func testCommandPaletteOnlyExpandsAfterTyping() {

@@ -13,7 +13,6 @@ struct KeyMasterPanelView: View {
             .contentShape(Rectangle())
             .frostedGlassPanel(
                 cornerRadius: FrostedGlassStyle.windowRadius,
-                tint: .black.opacity(0.06),
                 usesMaterial: true,
                 showsShadow: false
             )

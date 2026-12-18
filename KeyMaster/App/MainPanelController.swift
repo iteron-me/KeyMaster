@@ -9,9 +9,12 @@ final class MainPanelController: NSObject, NSWindowDelegate {
     private var panelWindow: FloatingPanel?
     private let dismissMonitor = PanelDismissMonitor()
 
-    init(appState: AppState) {
+    init(appState: AppState, openSettings: @escaping () -> Void = {}) {
         self.appState = appState
-        self.interactionCoordinator = MainPanelInteractionCoordinator(appState: appState)
+        self.interactionCoordinator = MainPanelInteractionCoordinator(
+            appState: appState,
+            openSettings: openSettings
+        )
         super.init()
     }
 
