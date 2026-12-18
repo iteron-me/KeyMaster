@@ -9,8 +9,17 @@ protocol ModifierMonitoring: AnyObject, Sendable {
 
 @MainActor
 final class ModifierLayerMonitor: ModifierMonitoring {
-    private var localMonitor: Any?
-    private var globalMonitor: Any?
+    private nonisolated(unsafe) var localMonitor: Any?
+    private nonisolated(unsafe) var globalMonitor: Any?
+
+    deinit {
+        if let localMonitor {
+            NSEvent.removeMonitor(localMonitor)
+        }
+        if let globalMonitor {
+            NSEvent.removeMonitor(globalMonitor)
+        }
+    }
 
     var isRunning: Bool {
         localMonitor != nil || globalMonitor != nil
@@ -22,14 +31,16 @@ final class ModifierLayerMonitor: ModifierMonitoring {
         // Emit current modifier flags immediately so held keys show on panel open.
         onChange(Self.snapshot(from: NSEvent.modifierFlags))
 
-        localMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            guard self?.isRunning == true else { return event }
             onChange(Self.snapshot(from: event.modifierFlags))
             return event
         }
 
-        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { event in
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
             let flags = event.modifierFlags
-            Task { @MainActor in
+            MainActor.assumeIsolated {
+                guard self?.isRunning == true else { return }
                 onChange(Self.snapshot(from: flags))
             }
         }

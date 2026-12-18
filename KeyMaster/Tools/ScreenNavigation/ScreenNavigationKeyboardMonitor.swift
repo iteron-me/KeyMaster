@@ -12,9 +12,15 @@ enum ScreenNavigationKeyInput {
 }
 
 final class ScreenNavigationKeyboardMonitor: @unchecked Sendable {
+    enum Mode {
+        case full
+        case escapeOnly
+    }
+
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var suppressedKeyCodes: Set<Int> = []
+    private var mode: Mode = .full
     private var handleKeyInput: (@MainActor (ScreenNavigationKeyInput) -> Void)?
     private let sessionToken = Mutex<UInt64>(0)
 
@@ -26,9 +32,13 @@ final class ScreenNavigationKeyboardMonitor: @unchecked Sendable {
         eventTap != nil
     }
 
-    func start(handleKeyInput: @escaping @MainActor (ScreenNavigationKeyInput) -> Void) {
+    func start(
+        mode: Mode = .full,
+        handleKeyInput: @escaping @MainActor (ScreenNavigationKeyInput) -> Void
+    ) {
         stop()
         sessionToken.withLock { $0 &+= 1 }
+        self.mode = mode
         self.handleKeyInput = handleKeyInput
 
         let eventMask = (1 << CGEventType.keyDown.rawValue)
@@ -134,7 +144,7 @@ final class ScreenNavigationKeyboardMonitor: @unchecked Sendable {
             return .escape
         }
 
-        guard hasOnlyShiftOrNoModifier(event.flags) else {
+        guard mode == .full, hasOnlyShiftOrNoModifier(event.flags) else {
             return nil
         }
 
@@ -150,34 +160,31 @@ final class ScreenNavigationKeyboardMonitor: @unchecked Sendable {
             return .downArrow
         }
 
-        guard let nsEvent = NSEvent(cgEvent: event),
-              let character = nsEvent.charactersIgnoringModifiers?.uppercased().first,
-              character >= "A",
-              character <= "Z"
-        else {
-            return nil
+        if let nsEvent = NSEvent(cgEvent: event),
+           let character = nsEvent.charactersIgnoringModifiers?.uppercased().first,
+           character >= "A",
+           character <= "Z" {
+            return .letter(String(character))
         }
 
-        return .letter(String(character))
+        // Fallback to physical ANSI letter keyCode so hint selection works on non-Latin layouts.
+        if let letter = Self.ansiLetterByKeyCode[keyCode] {
+            return .letter(letter)
+        }
+
+        return nil
     }
 
     private func hasOnlyShiftOrNoModifier(_ flags: CGEventFlags) -> Bool {
-        var modifiers = flags.intersection(.maskAlphaShift)
-
-        if flags.contains(.maskControl) {
-            modifiers.insert(.maskControl)
-        }
-
-        if flags.contains(.maskAlternate) {
-            modifiers.insert(.maskAlternate)
-        }
-
-        if flags.contains(.maskCommand) {
-            modifiers.insert(.maskCommand)
-        }
-
-        return modifiers.subtracting(.maskAlphaShift).isEmpty
+        flags.intersection([.maskControl, .maskAlternate, .maskCommand]).isEmpty
     }
+
+    private static let ansiLetterByKeyCode: [Int: String] = [
+        0: "A", 11: "B", 8: "C", 2: "D", 14: "E", 3: "F", 5: "G", 4: "H",
+        34: "I", 38: "J", 40: "K", 37: "L", 46: "M", 45: "N", 31: "O", 35: "P",
+        12: "Q", 15: "R", 1: "S", 17: "T", 32: "U", 9: "V", 13: "W", 7: "X",
+        16: "Y", 6: "Z"
+    ]
 
     private static let escapeKeyCode = 53
     private static let backspaceKeyCode = 51

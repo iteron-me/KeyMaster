@@ -125,6 +125,125 @@ final class CoreRefactoringTests: XCTestCase {
         // Out-of-bounds clamps safely rather than crashing.
         XCTAssertEqual(sampler.pixelColor(at: CGPoint(x: 99, y: 99))?.hexString, "#102030")
     }
+
+    func testFloatingPanelDisablesHidesOnDeactivateForMenuBarPresentation() {
+        let panel = FloatingPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 200),
+            styleMask: .borderless,
+            allowsMainWindow: true
+        )
+
+        XCTAssertFalse(panel.hidesOnDeactivate)
+        XCTAssertTrue(panel.canBecomeKey)
+        XCTAssertTrue(panel.canBecomeMain)
+    }
+
+    func testFullscreenOverlayWindowInitializesWithoutConvenienceInitTrap() throws {
+        let screen = try XCTUnwrap(NSScreen.main ?? NSScreen.screens.first)
+        let window = FullscreenOverlayWindowFactory.OverlayWindow(
+            screen: screen,
+            allowsKeyFocus: true
+        )
+        defer { window.close() }
+
+        XCTAssertTrue(window.canBecomeKey)
+        XCTAssertEqual(window.frame, screen.frame)
+        XCTAssertEqual(window.level, .screenSaver)
+    }
+
+    func testOverlappingShortcutCaptureTokensKeepEnginePausedUntilAllEnd() {
+        let store = InMemoryKeyRuleStore(rules: [
+            KeyRule(
+                name: "⌃ A",
+                trigger: KeyTrigger(modifiers: [.control], keyCode: 0, keyDisplayName: "A"),
+                action: .lockScreen
+            )
+        ])
+        let engine = MockKeyboardEngine()
+        let appState = AppState(
+            ruleStore: store,
+            permissionService: MockPermissionService(status: PermissionStatus(isAccessibilityTrusted: true, canListenToEvents: true)),
+            keyboardEngine: engine,
+            modifierLayerMonitor: MockModifierMonitor(),
+            appDiscovery: { [] },
+            loadsInstalledAppsOnInit: false
+        )
+
+        XCTAssertTrue(engine.isRunning)
+
+        let firstToken = appState.beginShortcutCapture()
+        let secondToken = appState.beginShortcutCapture()
+        XCTAssertFalse(engine.isRunning)
+
+        appState.endShortcutCapture(firstToken)
+        XCTAssertFalse(engine.isRunning, "Engine must remain paused while another capture session is active")
+
+        appState.endShortcutCapture(secondToken)
+        XCTAssertTrue(engine.isRunning, "Engine must resume once all capture tokens are released")
+    }
+
+    func testSaveRuleUpdatesInSinglePublishAndSkipsRedundantEngineSyncOnPermissionRefresh() {
+        let trigger = KeyTrigger(modifiers: [.control], keyCode: 0, keyDisplayName: "A")
+        let store = InMemoryKeyRuleStore(rules: [
+            KeyRule(name: "⌃ A", trigger: trigger, action: .lockScreen)
+        ])
+        let engine = MockKeyboardEngine()
+        let appState = AppState(
+            ruleStore: store,
+            permissionService: MockPermissionService(status: PermissionStatus(isAccessibilityTrusted: true, canListenToEvents: true)),
+            keyboardEngine: engine,
+            modifierLayerMonitor: MockModifierMonitor(),
+            appDiscovery: { [] },
+            loadsInstalledAppsOnInit: false
+        )
+
+        var ruleChanges = 0
+        let cancellable = appState.$rules.dropFirst().sink { _ in
+            ruleChanges += 1
+        }
+        defer { cancellable.cancel() }
+
+        appState.saveRule(trigger: trigger, action: .openApp(bundleIdentifier: "com.apple.Safari", displayName: "Safari"))
+        XCTAssertEqual(ruleChanges, 1, "Updating an existing rule should publish rules once, not per mutated field")
+        XCTAssertEqual(engine.updateCount, 1)
+
+        // Calling refreshPermissions with unchanged status/rules must not recompile rules in the engine.
+        appState.refreshPermissions()
+        XCTAssertEqual(engine.updateCount, 1)
+    }
+
+    func testKeyCatalogLookupByKeyCodeMatchesDefaultKeys() {
+        let keyA = KeyCatalog.key(forKeyCode: 0)
+        XCTAssertEqual(keyA?.id, "a")
+        XCTAssertEqual(keyA?.label, "A")
+        XCTAssertNil(KeyCatalog.key(forKeyCode: 999))
+    }
+
+    func testScreenshotPixelSamplerHandles16BitImageViaSafeFallback() throws {
+        // 16-bit per component RGBA (8 bytes/pixel) — must not index raw bytes as 8-bit.
+        var pixels: [UInt16] = [65535, 0, 32768, 65535]
+        let colorSpace = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let bitmapInfo = CGBitmapInfo.byteOrder16Little.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+        let context = try XCTUnwrap(
+            CGContext(
+                data: &pixels,
+                width: 1,
+                height: 1,
+                bitsPerComponent: 16,
+                bytesPerRow: 8,
+                space: colorSpace,
+                bitmapInfo: bitmapInfo
+            )
+        )
+        let image = try XCTUnwrap(context.makeImage())
+        let sampler = ScreenshotPixelSampler(image: image)
+        let color = try XCTUnwrap(sampler.pixelColor(at: .zero))
+
+        XCTAssertEqual(color.red, 255)
+        XCTAssertEqual(color.green, 0)
+        XCTAssertGreaterThan(color.blue, 120)
+        XCTAssertLessThan(color.blue, 140)
+    }
 }
 
 private final class InMemoryKeyRuleStore: KeyRuleStore {

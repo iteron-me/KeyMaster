@@ -29,13 +29,16 @@ struct KeyTrigger: Codable, Equatable, Hashable, Sendable {
         self.keyDisplayName = keyDisplayName
     }
 
-    var displayTitle: String {
+    var keyStroke: KeyStroke {
         KeyStroke(
             modifiers: modifiers,
             keyCode: keyCode,
             keyDisplayName: keyDisplayName
         )
-        .displayTitle
+    }
+
+    var displayTitle: String {
+        keyStroke.displayTitle
     }
 
     private enum CodingKeys: String, CodingKey {

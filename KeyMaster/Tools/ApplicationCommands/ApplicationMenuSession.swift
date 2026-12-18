@@ -144,7 +144,7 @@ actor ApplicationMenuSession {
         self.processID = processID
     }
 
-    func scan() -> [ApplicationMenuCommand] {
+    func scan() async -> [ApplicationMenuCommand] {
         locatorsByID.removeAll()
 
         let application = AXUIElementCreateApplication(processID)
@@ -189,13 +189,17 @@ actor ApplicationMenuSession {
                 continue
             }
             visitedCount += 1
+            if visitedCount.isMultiple(of: 32) {
+                await Task.yield()
+                guard !Task.isCancelled else { break }
+            }
 
             let attrs = AccessibilityService.multipleAttributes(pending.element, names: Self.menuScanAttributes)
             let role = attrs[kAXRoleAttribute] as? String
             let title = attrs[kAXTitleAttribute] as? String
             let children = attrs[kAXChildrenAttribute] as? [AXUIElement] ?? []
 
-            let hasSubmenu = children.contains { child in
+            let hasSubmenu = role == kAXMenuItemRole && !children.isEmpty && children.contains { child in
                 let childRole = AccessibilityService.string(child, kAXRoleAttribute)
                 return childRole == kAXMenuRole || childRole == kAXMenuItemRole
             }

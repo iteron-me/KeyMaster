@@ -13,6 +13,7 @@ final class ActionPaletteController: NSObject, NSWindowDelegate, WKNavigationDel
     private var forwardObserver: NSKeyValueObservation?
     private var sourceProcessID: pid_t?
     private var sourceScreen: NSScreen?
+    private var captureTask: Task<Void, Never>?
     private let dismissMonitor = PanelDismissMonitor()
 
     func toggle() {
@@ -20,6 +21,8 @@ final class ActionPaletteController: NSObject, NSWindowDelegate, WKNavigationDel
     }
 
     func close() {
+        captureTask?.cancel()
+        captureTask = nil
         dismissMonitor.stop()
         backObserver = nil
         forwardObserver = nil
@@ -46,9 +49,19 @@ final class ActionPaletteController: NSObject, NSWindowDelegate, WKNavigationDel
     }
 
     private func show() {
-        guard let capture = ActionPaletteSelectionReader.capture() else {
-            return
+        captureTask?.cancel()
+        captureTask = Task { [weak self] in
+            guard let capture = await ActionPaletteSelectionReader.capture(),
+                  !Task.isCancelled
+            else {
+                return
+            }
+            self?.present(capture: capture)
         }
+    }
+
+    private func present(capture: ActionPaletteCapture) {
+        captureTask = nil
 
         let state = ActionPaletteState(
             selectionText: capture.text,
@@ -99,13 +112,17 @@ final class ActionPaletteController: NSObject, NSWindowDelegate, WKNavigationDel
         created.uiDelegate = self
         created.allowsMagnification = true
         backObserver = created.observe(\.canGoBack, options: [.new]) { [weak self] webView, _ in
-            Task { @MainActor [weak self] in
-                self?.state?.setCanGoBack(webView.canGoBack)
+            let canGoBack = webView.canGoBack
+            Task { @MainActor [weak self, weak webView] in
+                guard let self, let webView, self.webView === webView else { return }
+                self.state?.setCanGoBack(canGoBack)
             }
         }
         forwardObserver = created.observe(\.canGoForward, options: [.new]) { [weak self] webView, _ in
-            Task { @MainActor [weak self] in
-                self?.state?.setCanGoForward(webView.canGoForward)
+            let canGoForward = webView.canGoForward
+            Task { @MainActor [weak self, weak webView] in
+                guard let self, let webView, self.webView === webView else { return }
+                self.state?.setCanGoForward(canGoForward)
             }
         }
         webView = created

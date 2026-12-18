@@ -3,24 +3,33 @@ import ApplicationServices
 import CoreGraphics
 import Foundation
 
-@MainActor
 enum AccessibilityElementExecutor {
+    private static let executionQueue = DispatchQueue(
+        label: "app.keymaster.ScreenNavigationExecutor",
+        qos: .userInteractive
+    )
+
     static func execute(_ element: ScreenNavigationElement) {
-        if element.supportsPress,
-           AXUIElementPerformAction(element.element, kAXPressAction as CFString) == .success {
-            return
-        }
+        executionQueue.async {
+            AccessibilityService.ensureSystemWideTimeout()
+            AccessibilityService.setMessagingTimeout(element.element)
 
-        if element.prefersFocus,
-           AXUIElementSetAttributeValue(
-               element.element,
-               kAXFocusedAttribute as CFString,
-               kCFBooleanTrue
-           ) == .success {
-            return
-        }
+            if element.supportsPress,
+               AXUIElementPerformAction(element.element, kAXPressAction as CFString) == .success {
+                return
+            }
 
-        clickCenter(of: element.frame)
+            if element.prefersFocus,
+               AXUIElementSetAttributeValue(
+                   element.element,
+                   kAXFocusedAttribute as CFString,
+                   kCFBooleanTrue
+               ) == .success {
+                return
+            }
+
+            clickCenter(of: element.frame)
+        }
     }
 
     private static func clickCenter(of frame: CGRect) {

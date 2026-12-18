@@ -94,6 +94,15 @@ enum KeyCatalog {
 
     static let defaultKeys = defaultRows.flatMap { $0 }
 
+    private static let keysByKeyCode: [Int: KeyboardKey] = Dictionary(
+        defaultKeys.map { ($0.keyCode, $0) },
+        uniquingKeysWith: { first, _ in first }
+    )
+
+    static func key(forKeyCode keyCode: Int) -> KeyboardKey? {
+        keysByKeyCode[keyCode]
+    }
+
     private static let displayNamesByKeyCode: [Int: String] = {
         var map: [Int: String] = [
             50: "`",

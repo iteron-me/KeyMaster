@@ -5,8 +5,7 @@ import SwiftUI
 final class PomodoroPanelController: NSObject, NSWindowDelegate {
     static let shared = PomodoroPanelController()
 
-    private var window: PomodoroPanelWindow?
-    private var hostingController: NSHostingController<AnyView>?
+    private var window: FloatingPanel?
 
     var isVisible: Bool {
         window?.isVisible == true
@@ -32,7 +31,6 @@ final class PomodoroPanelController: NSObject, NSWindowDelegate {
     func close() {
         let window = window
         self.window = nil
-        hostingController = nil
         window?.delegate = nil
         window?.orderOut(nil)
         window?.close()
@@ -46,7 +44,7 @@ final class PomodoroPanelController: NSObject, NSWindowDelegate {
         close()
     }
 
-    private func makeWindow() -> PomodoroPanelWindow {
+    private func makeWindow() -> FloatingPanel {
         let content = PomodoroControlPanelView(
             timer: .shared,
             close: { [weak self] in
@@ -54,34 +52,25 @@ final class PomodoroPanelController: NSObject, NSWindowDelegate {
             }
         )
 
-        let controller = NSHostingController(rootView: AnyView(content.appLanguage()))
-        controller.view.frame = NSRect(origin: .zero, size: Self.contentSize)
-        controller.view.autoresizingMask = [.width, .height]
-        controller.view.wantsLayer = true
-        controller.view.layer?.backgroundColor = NSColor.clear.cgColor
+        let controller = FloatingPanel.makeTransparentHostingController(
+            rootView: content,
+            size: Self.contentSize
+        )
 
-        let window = PomodoroPanelWindow(
+        let window = FloatingPanel(
             contentRect: NSRect(origin: .zero, size: Self.contentSize),
             styleMask: .borderless,
-            backing: .buffered,
-            defer: false
+            allowsMainWindow: true
         )
-        window.isReleasedWhenClosed = false
         window.delegate = self
         window.contentViewController = controller
         window.contentView?.wantsLayer = true
         window.contentView?.layer?.backgroundColor = NSColor.clear.cgColor
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.hasShadow = false
         window.ignoresMouseEvents = false
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
         window.level = .floating
         window.collectionBehavior = [.transient, .canJoinAllSpaces, .ignoresCycle]
 
-        hostingController = controller
         self.window = window
         return window
     }
@@ -101,14 +90,4 @@ final class PomodoroPanelController: NSObject, NSWindowDelegate {
 
     private static let contentSize = NSSize(width: 236, height: 156)
     private static let screenPadding: CGFloat = 14
-}
-
-private final class PomodoroPanelWindow: NSWindow {
-    override var canBecomeKey: Bool {
-        true
-    }
-
-    override var canBecomeMain: Bool {
-        true
-    }
 }

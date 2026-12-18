@@ -117,18 +117,25 @@ final class ScreenshotOverlayController {
         from screenImage: CGImage,
         displaySize: CGSize
     ) {
-        do {
-            let image = try ScreenshotService.capture(
-                rect: rect,
-                annotations: annotations,
-                from: screenImage,
-                displaySize: displaySize
-            )
-            try ScreenshotService.copyToPasteboard(image)
-            closeSelection()
-        } catch {
-            screenshotLogger.error("Failed to capture screenshot: \(error.localizedDescription, privacy: .public)")
-            showScreenshotFailureAlert(title: L10n.string("Screenshot Failed"), error: error)
+        // Dismiss overlay immediately so the UI feels instant and the cursor is restored before any alert.
+        closeSelection()
+
+        Task { [weak self] in
+            do {
+                let payload = try await Task.detached(priority: .userInitiated) {
+                    let image = try ScreenshotService.capture(
+                        rect: rect,
+                        annotations: annotations,
+                        from: screenImage,
+                        displaySize: displaySize
+                    )
+                    return try ScreenshotService.encodePasteboardPayload(for: image)
+                }.value
+                try ScreenshotService.writePasteboardPayload(payload)
+            } catch {
+                screenshotLogger.error("Failed to capture screenshot: \(error.localizedDescription, privacy: .public)")
+                self?.showScreenshotFailureAlert(title: L10n.string("Screenshot Failed"), error: error)
+            }
         }
     }
 
@@ -139,22 +146,28 @@ final class ScreenshotOverlayController {
         displaySize: CGSize,
         screenFrame: CGRect
     ) {
-        do {
-            let image = try ScreenshotService.capture(
-                rect: rect,
-                annotations: annotations,
-                from: screenImage,
-                displaySize: displaySize
-            )
-            ScreenshotPinController.shared.pin(image, sourceRect: rect, screenFrame: screenFrame)
-            closeSelection()
-        } catch {
-            screenshotLogger.error("Failed to pin screenshot: \(error.localizedDescription, privacy: .public)")
-            showScreenshotFailureAlert(title: L10n.string("Unable to Pin Screenshot"), error: error)
+        closeSelection()
+
+        Task { [weak self] in
+            do {
+                let image = try await Task.detached(priority: .userInitiated) {
+                    try ScreenshotService.capture(
+                        rect: rect,
+                        annotations: annotations,
+                        from: screenImage,
+                        displaySize: displaySize
+                    )
+                }.value
+                ScreenshotPinController.shared.pin(image, sourceRect: rect, screenFrame: screenFrame)
+            } catch {
+                screenshotLogger.error("Failed to pin screenshot: \(error.localizedDescription, privacy: .public)")
+                self?.showScreenshotFailureAlert(title: L10n.string("Unable to Pin Screenshot"), error: error)
+            }
         }
     }
 
     private func showScreenshotFailureAlert(title: String, error: Error) {
+        closeSelection()
         NSApp.activate(ignoringOtherApps: true)
 
         let alert = NSAlert()

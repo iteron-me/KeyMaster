@@ -23,11 +23,23 @@ struct AXElementRef: Hashable, @unchecked Sendable {
 enum AccessibilityService {
     static let defaultMessagingTimeout: Float = 0.75
 
+    private static let systemWideTimeoutConfigured: Void = {
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), defaultMessagingTimeout)
+    }()
+
+    /// Ensures the process-wide default AX IPC timeout is set once on the system-wide element
+    /// so child `AXUIElement` instances never fall back to the 6-second macOS default.
+    static func ensureSystemWideTimeout() {
+        _ = systemWideTimeoutConfigured
+    }
+
     static func setMessagingTimeout(_ element: AXUIElement, seconds: Float = defaultMessagingTimeout) {
+        ensureSystemWideTimeout()
         AXUIElementSetMessagingTimeout(element, seconds)
     }
 
     static func attribute(_ element: AXUIElement, _ name: String) -> AnyObject? {
+        ensureSystemWideTimeout()
         var value: CFTypeRef?
         let status = AXUIElementCopyAttributeValue(element, name as CFString, &value)
         guard status == .success else { return nil }
@@ -39,6 +51,7 @@ enum AccessibilityService {
         _ element: AXUIElement,
         names: [String]
     ) -> [String: AnyObject] {
+        ensureSystemWideTimeout()
         guard !names.isEmpty else { return [:] }
         var values: CFArray?
         let status = AXUIElementCopyMultipleAttributeValues(
@@ -88,10 +101,11 @@ enum AccessibilityService {
     }
 
     static func bool(_ element: AXUIElement, _ name: String) -> Bool? {
-        if let value = attribute(element, name) as? Bool {
+        guard let raw = attribute(element, name) else { return nil }
+        if let value = raw as? Bool {
             return value
         }
-        if let number = attribute(element, name) as? NSNumber {
+        if let number = raw as? NSNumber {
             return number.boolValue
         }
         return nil
@@ -146,6 +160,7 @@ enum AccessibilityService {
     }
 
     static func actionNames(of element: AXUIElement) -> [String] {
+        ensureSystemWideTimeout()
         var names: CFArray?
         guard AXUIElementCopyActionNames(element, &names) == .success,
               let actions = names as? [String]
@@ -160,6 +175,7 @@ enum AccessibilityService {
     /// and tolerates fixed-size windows where setting position succeeds even if size is rejected.
     @discardableResult
     static func setFrame(_ element: AXUIElement, to frame: CGRect) -> Bool {
+        ensureSystemWideTimeout()
         var origin = frame.origin
         var size = frame.size
 

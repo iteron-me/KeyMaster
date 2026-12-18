@@ -11,14 +11,17 @@ final class AppIconCache {
         return cache
     }()
 
+    private var missingBundleIdentifiers: Set<String> = []
     private var inFlightTasks: [String: Task<NSImage?, Never>] = [:]
 
     func cachedIcon(forBundleIdentifier bundleIdentifier: String) -> NSImage? {
-        cache.object(forKey: bundleIdentifier as NSString)
-    }
-
-    func cachedIcon(for app: InstalledApp) -> NSImage {
-        cachedIcon(forBundleIdentifier: app.bundleIdentifier) ?? Self.placeholderIcon
+        if let cached = cache.object(forKey: bundleIdentifier as NSString) {
+            return cached
+        }
+        if missingBundleIdentifiers.contains(bundleIdentifier) {
+            return Self.placeholderIcon
+        }
+        return nil
     }
 
     func loadIcon(forBundleIdentifier bundleIdentifier: String, path: String? = nil) async -> NSImage {
@@ -45,38 +48,12 @@ final class AppIconCache {
         inFlightTasks[bundleIdentifier] = nil
 
         if let loaded {
+            missingBundleIdentifiers.remove(bundleIdentifier)
             cache.setObject(loaded, forKey: bundleIdentifier as NSString)
             return loaded
         }
+        missingBundleIdentifiers.insert(bundleIdentifier)
         return Self.placeholderIcon
-    }
-
-    func icon(
-        for app: InstalledApp,
-        completion: @escaping (NSImage) -> Void
-    ) {
-        if let cached = cachedIcon(forBundleIdentifier: app.bundleIdentifier) {
-            completion(cached)
-            return
-        }
-        Task {
-            let image = await loadIcon(forBundleIdentifier: app.bundleIdentifier, path: app.url.path)
-            completion(image)
-        }
-    }
-
-    func icon(
-        forBundleIdentifier bundleIdentifier: String,
-        completion: @escaping (NSImage) -> Void
-    ) {
-        if let cached = cachedIcon(forBundleIdentifier: bundleIdentifier) {
-            completion(cached)
-            return
-        }
-        Task {
-            let image = await loadIcon(forBundleIdentifier: bundleIdentifier, path: nil)
-            completion(image)
-        }
     }
 
     static let placeholderIcon: NSImage = {
@@ -85,16 +62,17 @@ final class AppIconCache {
     }()
 }
 
-/// Reusable async app-icon view that cancels stale loads cleanly on bundleIdentifier changes.
+/// Reusable async app-icon view that cancels stale loads cleanly on bundleIdentifier changes
+/// and never flashes a previous bundle's icon when SwiftUI reuses the view identity.
 struct AppIconView: View {
     let bundleIdentifier: String
     var path: String?
     let size: CGFloat
 
-    @State private var image: NSImage?
+    @State private var loaded: (bundleIdentifier: String, image: NSImage)?
 
     var body: some View {
-        let displayImage = image
+        let displayImage = (loaded?.bundleIdentifier == bundleIdentifier ? loaded?.image : nil)
             ?? AppIconCache.shared.cachedIcon(forBundleIdentifier: bundleIdentifier)
             ?? AppIconCache.placeholderIcon
 
@@ -105,13 +83,15 @@ struct AppIconView: View {
             .frame(width: size, height: size)
             .task(id: bundleIdentifier) {
                 if let cached = AppIconCache.shared.cachedIcon(forBundleIdentifier: bundleIdentifier) {
-                    image = cached
+                    loaded = (bundleIdentifier, cached)
                     return
                 }
-                image = await AppIconCache.shared.loadIcon(
+                let resolved = await AppIconCache.shared.loadIcon(
                     forBundleIdentifier: bundleIdentifier,
                     path: path
                 )
+                guard !Task.isCancelled else { return }
+                loaded = (bundleIdentifier, resolved)
             }
     }
 }

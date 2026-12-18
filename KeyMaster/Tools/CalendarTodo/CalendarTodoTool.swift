@@ -25,7 +25,26 @@ final class CalendarTodoWindowController: NSObject, NSWindowDelegate {
     private let store = CalendarTodoStore.shared
     private let viewState = CalendarTodoViewState()
     private var window: NSWindow?
-    private var hostingController: NSHostingController<AnyView>?
+    private nonisolated(unsafe) var languageObserver: NSObjectProtocol?
+
+    override init() {
+        super.init()
+        languageObserver = NotificationCenter.default.addObserver(
+            forName: LanguageSettings.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.window?.title = L10n.string("Calendar Todo")
+            }
+        }
+    }
+
+    deinit {
+        if let languageObserver {
+            NotificationCenter.default.removeObserver(languageObserver)
+        }
+    }
 
     func show() {
         let wasHidden = window == nil || window?.isVisible == false
@@ -44,7 +63,6 @@ final class CalendarTodoWindowController: NSObject, NSWindowDelegate {
         }
         window?.delegate = nil
         window = nil
-        hostingController = nil
     }
 
     private func makeWindow() -> NSWindow {
@@ -67,7 +85,6 @@ final class CalendarTodoWindowController: NSObject, NSWindowDelegate {
         window.center()
         window.collectionBehavior = [.managed, .canJoinAllSpaces]
 
-        hostingController = controller
         self.window = window
         return window
     }

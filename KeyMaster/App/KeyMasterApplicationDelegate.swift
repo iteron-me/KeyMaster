@@ -15,9 +15,11 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         configureStatusItem()
         observeStatusItemState()
-        appState.refreshPermissions()
-        appState.reloadInstalledApps()
         UpdateController.shared.scheduleAutomaticChecks()
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        appState.refreshPermissions()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -81,8 +83,11 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func observeStatusItemState() {
+        // Combine @Published fires on willSet; hop to the next main runloop turn so
+        // `currentStatusPresentation()` reads the committed state.
         appState.$isEngineRunning
             .removeDuplicates()
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.updateStatusItemState()
             }
@@ -93,6 +98,7 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate {
             PomodoroTimer.shared.$phase,
             PomodoroTimer.shared.$remainingSeconds
         )
+        .receive(on: DispatchQueue.main)
         .sink { [weak self] _, _, _ in
             self?.updateStatusItemState()
         }
@@ -295,15 +301,7 @@ final class KeyMasterApplicationDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        let previousBundle = L10n.bundle(for: LanguageSettings.shared.language)
         LanguageSettings.shared.language = language
-        for window in NSApp.windows {
-            if window.title == previousBundle.localizedString(forKey: "Calendar Todo", value: nil, table: nil) {
-                window.title = L10n.string("Calendar Todo")
-            } else if window.title == previousBundle.localizedString(forKey: "Window Management", value: nil, table: nil) {
-                window.title = L10n.string("Window Management")
-            }
-        }
         lastStatusPresentation = nil
         updateStatusItemState()
     }

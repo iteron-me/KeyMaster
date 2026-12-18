@@ -77,8 +77,8 @@ final class ConfigurationTransferCoordinator {
     }
 
     private func withPausedShortcuts(_ body: () -> Void) {
-        appState.setShortcutCaptureActive(true)
-        defer { appState.setShortcutCaptureActive(false) }
+        let token = appState.beginShortcutCapture()
+        defer { appState.endShortcutCapture(token) }
         body()
     }
 

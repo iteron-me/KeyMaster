@@ -18,6 +18,7 @@ final class FloatingPanel: NSPanel {
             defer: false
         )
         isReleasedWhenClosed = false
+        hidesOnDeactivate = false
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false
@@ -77,7 +78,7 @@ final class PanelDismissMonitor {
             matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         ) { event in
             if !hitTest(event) {
-                Task { @MainActor in onOutsideClick() }
+                onOutsideClick()
             }
             return event
         }
@@ -85,7 +86,7 @@ final class PanelDismissMonitor {
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         ) { event in
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 if !hitTest(event) {
                     onOutsideClick()
                 }
@@ -113,13 +114,17 @@ final class PanelDismissMonitor {
                 guard let window, window.isVisible else {
                     return event
                 }
-                if let eventWindow = event.window, eventWindow !== window {
-                    return event
-                }
-                // Never intercept keystrokes while an IME (e.g., Chinese/Japanese) has active marked text.
-                if let inputClient = window.firstResponder as? NSTextInputClient,
-                   inputClient.hasMarkedText() {
-                    return event
+                if let eventWindow = event.window {
+                    let isSelfOrChild = eventWindow === window
+                        || (window.childWindows?.contains(where: { $0 === eventWindow }) == true)
+                    guard isSelfOrChild else {
+                        return event
+                    }
+                    // Never intercept keystrokes while an IME (e.g., Chinese/Japanese) has active marked text.
+                    if let inputClient = eventWindow.firstResponder as? NSTextInputClient,
+                       inputClient.hasMarkedText() {
+                        return event
+                    }
                 }
                 return onKeyDown(event) ? nil : event
             }
@@ -157,7 +162,7 @@ final class PanelDismissMonitor {
         if window.frame.contains(point) {
             return true
         }
-        return window.childWindows?.contains { $0.frame.contains(point) } ?? false
+        return window.childWindows?.contains { $0.isVisible && $0.frame.contains(point) } ?? false
     }
 }
 
@@ -170,11 +175,10 @@ enum FullscreenOverlayWindowFactory {
         init(screen: NSScreen, allowsKeyFocus: Bool) {
             self.allowsKeyFocus = allowsKeyFocus
             super.init(
-                contentRect: NSRect(origin: .zero, size: screen.frame.size),
+                contentRect: screen.frame,
                 styleMask: .borderless,
                 backing: .buffered,
-                defer: false,
-                screen: screen
+                defer: false
             )
             isReleasedWhenClosed = false
             isOpaque = false
@@ -184,9 +188,14 @@ enum FullscreenOverlayWindowFactory {
             hasShadow = false
             level = .screenSaver
             collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+            setFrame(screen.frame, display: false)
         }
 
         override var canBecomeKey: Bool { allowsKeyFocus }
+
+        override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+            frameRect
+        }
     }
 
     static func makeWindow<Content: View>(

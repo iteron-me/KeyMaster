@@ -36,6 +36,7 @@ enum AppLanguage: String, CaseIterable {
 // The lock also lets error descriptions safely localize outside the main actor.
 final class LanguageSettings: Observable, Sendable {
     static let shared = LanguageSettings()
+    static let didChangeNotification = Notification.Name("app.keymaster.languageDidChange")
     private let registrar = ObservationRegistrar()
     private let selection = Mutex(AppLanguage.initialLanguage())
 
@@ -55,6 +56,7 @@ final class LanguageSettings: Observable, Sendable {
                 selection.withLock { $0 = newValue }
                 UserDefaults.standard.set(newValue.rawValue, forKey: AppLanguage.preferenceKey)
             }
+            NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
         }
     }
 }

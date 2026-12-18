@@ -418,7 +418,7 @@ private struct CalendarTodoMonthCell: View {
     let isInMonth: Bool
     let weekNumber: Int?
     let todos: [CalendarTodo]
-    @ObservedObject var store: CalendarTodoStore
+    let store: CalendarTodoStore
     let add: (String, String) -> Bool
     let openDay: () -> Void
 
@@ -533,10 +533,11 @@ private struct CalendarTodoYearView: View {
                     CalendarTodoMiniMonth(
                         month: month,
                         today: today,
-                        store: store,
+                        countsByDayOfMonth: store.counts(inYear: month.year, month: month.month),
                         openDay: openDay,
                         openMonth: { openMonth(month) }
                     )
+                    .equatable()
                 }
             }
             .padding(20)
@@ -544,12 +545,18 @@ private struct CalendarTodoYearView: View {
     }
 }
 
-private struct CalendarTodoMiniMonth: View {
+private struct CalendarTodoMiniMonth: View, Equatable {
     let month: CalendarTodoDay
     let today: CalendarTodoDay
-    @ObservedObject var store: CalendarTodoStore
+    let countsByDayOfMonth: [Int: Int]
     let openDay: (CalendarTodoDay) -> Void
     let openMonth: () -> Void
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.month == rhs.month
+            && lhs.today == rhs.today
+            && lhs.countsByDayOfMonth == rhs.countsByDayOfMonth
+    }
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 1), count: 7)
 
@@ -575,7 +582,7 @@ private struct CalendarTodoMiniMonth: View {
                 ForEach(CalendarTodoLayout.month(containing: month), id: \.self) { cellDay in
                     if cellDay.year == month.year && cellDay.month == month.month {
                         let isToday = cellDay == today
-                        let todoCount = store.count(on: cellDay)
+                        let todoCount = countsByDayOfMonth[cellDay.day] ?? 0
                         Button {
                             openDay(cellDay)
                         } label: {

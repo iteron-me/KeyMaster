@@ -142,7 +142,15 @@ final class ApplicationCommandPaletteController: NSObject, NSWindowDelegate {
             targetApplication.activate()
         }
         executionTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(40))
+            do {
+                try await Task.sleep(for: .milliseconds(40))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, self?.activationID == activationID else {
+                return
+            }
+
             let succeeded = await session.perform(commandID: commandID)
             guard !Task.isCancelled, self?.activationID == activationID else {
                 return
@@ -240,11 +248,7 @@ final class ApplicationCommandPaletteController: NSObject, NSWindowDelegate {
     }
 
     private func captureTarget() -> ApplicationCommandTarget? {
-        let ownProcessID = ProcessInfo.processInfo.processIdentifier
-        guard let application = NSWorkspace.shared.frontmostApplication,
-              application.processIdentifier != ownProcessID,
-              !application.isTerminated
-        else {
+        guard let application = AccessibilityService.frontmostInspectableApplication() else {
             return ApplicationCommandTarget(
                 processID: nil,
                 applicationName: L10n.string("App Commands"),

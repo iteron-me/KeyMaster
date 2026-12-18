@@ -58,6 +58,14 @@ final class CalendarTodoStore: ObservableObject {
         todosByDay[day]?.count ?? 0
     }
 
+    func counts(inYear year: Int, month: Int) -> [Int: Int] {
+        var result: [Int: Int] = [:]
+        for (day, items) in todosByDay where day.year == year && day.month == month && !items.isEmpty {
+            result[day.day] = items.count
+        }
+        return result
+    }
+
     private func rebuildDayIndex() {
         todosByDay = Dictionary(grouping: todos, by: \.day)
     }
@@ -70,9 +78,16 @@ final class CalendarTodoStore: ObservableObject {
         }
 
         let now = Self.now()
-        return commit(
-            todos + [CalendarTodo(title: title, notes: notes, day: day, createdAt: now, updatedAt: now)]
-        )
+        let newTodo: CalendarTodo
+        do {
+            newTodo = try Self.validatedSingle(
+                CalendarTodo(title: title, notes: notes, day: day, createdAt: now, updatedAt: now)
+            )
+        } catch {
+            fail(error)
+            return false
+        }
+        return commitPrevalidated(todos + [newTodo])
     }
 
     @discardableResult
@@ -92,12 +107,22 @@ final class CalendarTodoStore: ObservableObject {
             return false
         }
 
+        var updated = todos[index]
+        updated.title = title
+        updated.notes = notes
+        updated.day = day
+        updated.updatedAt = Self.now()
+        let validatedItem: CalendarTodo
+        do {
+            validatedItem = try Self.validatedSingle(updated)
+        } catch {
+            fail(error)
+            return false
+        }
+
         var candidate = todos
-        candidate[index].title = title
-        candidate[index].notes = notes
-        candidate[index].day = day
-        candidate[index].updatedAt = Self.now()
-        return commit(candidate)
+        candidate[index] = validatedItem
+        return commitPrevalidated(candidate)
     }
 
     @discardableResult
@@ -115,7 +140,7 @@ final class CalendarTodoStore: ObservableObject {
         var candidate = todos
         candidate[index].isCompleted.toggle()
         candidate[index].updatedAt = Self.now()
-        return commit(candidate)
+        return commitPrevalidated(candidate)
     }
 
     @discardableResult
@@ -130,7 +155,7 @@ final class CalendarTodoStore: ObservableObject {
             fail(CalendarTodoStoreError.itemNotFound)
             return false
         }
-        return commit(candidate)
+        return commitPrevalidated(candidate)
     }
 
     func archiveData() throws -> Data {
@@ -198,11 +223,11 @@ final class CalendarTodoStore: ObservableObject {
         }
     }
 
-    private func commit(_ candidate: [CalendarTodo]) -> Bool {
+    private func commitPrevalidated(_ candidate: [CalendarTodo]) -> Bool {
         do {
-            let candidate = try Self.validated(candidate)
-            try persist(candidate)
-            todos = candidate
+            let sorted = Self.sorted(candidate)
+            try persist(sorted)
+            todos = sorted
             errorMessage = nil
             return true
         } catch {
@@ -222,27 +247,37 @@ final class CalendarTodoStore: ObservableObject {
         try data.write(to: fileURL, options: [.atomic])
     }
 
+    private static func validatedSingle(_ todo: CalendarTodo) throws -> CalendarTodo {
+        var normalized = todo
+        normalized.title = normalized.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        normalized.notes = normalized.notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.title.isEmpty else {
+            throw CalendarTodoStoreError.invalidTitle
+        }
+        guard normalized.day.isValid else {
+            throw CalendarTodoStoreError.invalidDate
+        }
+        return normalized
+    }
+
     private static func validated(_ todos: [CalendarTodo]) throws -> [CalendarTodo] {
         var ids = Set<UUID>()
         var normalized: [CalendarTodo] = []
         normalized.reserveCapacity(todos.count)
 
-        for var todo in todos {
-            todo.title = todo.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            todo.notes = todo.notes.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !todo.title.isEmpty else {
-                throw CalendarTodoStoreError.invalidTitle
-            }
-            guard todo.day.isValid else {
-                throw CalendarTodoStoreError.invalidDate
-            }
-            guard ids.insert(todo.id).inserted else {
+        for todo in todos {
+            let valid = try validatedSingle(todo)
+            guard ids.insert(valid.id).inserted else {
                 throw CalendarTodoStoreError.duplicateID
             }
-            normalized.append(todo)
+            normalized.append(valid)
         }
 
-        return normalized.sorted { lhs, rhs in
+        return sorted(normalized)
+    }
+
+    private static func sorted(_ todos: [CalendarTodo]) -> [CalendarTodo] {
+        todos.sorted { lhs, rhs in
             if lhs.day != rhs.day {
                 return lhs.day < rhs.day
             }

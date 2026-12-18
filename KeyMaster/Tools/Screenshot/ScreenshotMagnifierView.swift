@@ -16,26 +16,26 @@ struct ScreenshotPixelColor: Equatable {
 /// Caches the frozen display bitmap once per capture session for O(1), zero-allocation pixel color reads.
 final class ScreenshotPixelSampler {
     private let image: CGImage?
-    private let pixelData: CFData?
-    private let bytePointer: UnsafePointer<UInt8>?
-    private let dataLength: Int
+    private var hasLoadedPixelData = false
+    private var pixelData: CFData?
+    private var bytePointer: UnsafePointer<UInt8>?
+    private var dataLength: Int = 0
     private let width: Int
     private let height: Int
     private let bytesPerRow: Int
     private let bytesPerPixel: Int
     private let pixelFormat: ScreenshotPixelFormat
+    private let supportsDirectByteSampling: Bool
 
     init(image: CGImage?) {
         self.image = image
         guard let image else {
-            pixelData = nil
-            bytePointer = nil
-            dataLength = 0
             width = 0
             height = 0
             bytesPerRow = 0
             bytesPerPixel = 0
             pixelFormat = .unknown
+            supportsDirectByteSampling = false
             return
         }
 
@@ -44,16 +44,10 @@ final class ScreenshotPixelSampler {
         bytesPerRow = image.bytesPerRow
         bytesPerPixel = max(image.bitsPerPixel / 8, 1)
         pixelFormat = image.bitmapInfo.screenshotPixelFormat
-
-        if let data = image.dataProvider?.data, let pointer = CFDataGetBytePtr(data) {
-            pixelData = data
-            bytePointer = pointer
-            dataLength = CFDataGetLength(data)
-        } else {
-            pixelData = nil
-            bytePointer = nil
-            dataLength = 0
-        }
+        let is8BitInteger = image.bitsPerComponent == 8
+            && !image.bitmapInfo.contains(.floatComponents)
+            && (bytesPerPixel == 3 || bytesPerPixel == 4)
+        supportsDirectByteSampling = is8BitInteger && pixelFormat != .unknown
     }
 
     func pixelColor(at point: CGPoint) -> ScreenshotPixelColor? {
@@ -61,27 +55,40 @@ final class ScreenshotPixelSampler {
         let x = min(max(Int(point.x.rounded(.down)), 0), width - 1)
         let y = min(max(Int(point.y.rounded(.down)), 0), height - 1)
 
-        if let pointer = bytePointer {
-            let offset = y * bytesPerRow + x * bytesPerPixel
-            if offset + min(bytesPerPixel, 4) <= dataLength {
-                switch (pixelFormat, bytesPerPixel) {
-                case (.rgba, 4...):
-                    return ScreenshotPixelColor(red: pointer[offset], green: pointer[offset + 1], blue: pointer[offset + 2])
-                case (.bgra, 4...):
-                    return ScreenshotPixelColor(red: pointer[offset + 2], green: pointer[offset + 1], blue: pointer[offset])
-                case (.argb, 4...):
-                    return ScreenshotPixelColor(red: pointer[offset + 1], green: pointer[offset + 2], blue: pointer[offset + 3])
-                case (.abgr, 4...):
-                    return ScreenshotPixelColor(red: pointer[offset + 3], green: pointer[offset + 2], blue: pointer[offset + 1])
-                case (_, 3):
-                    return ScreenshotPixelColor(red: pointer[offset], green: pointer[offset + 1], blue: pointer[offset + 2])
-                default:
-                    break
+        if supportsDirectByteSampling {
+            ensurePixelDataLoaded()
+            if let pointer = bytePointer {
+                let offset = y * bytesPerRow + x * bytesPerPixel
+                if offset + bytesPerPixel <= dataLength {
+                    switch (pixelFormat, bytesPerPixel) {
+                    case (.rgba, 4):
+                        return ScreenshotPixelColor(red: pointer[offset], green: pointer[offset + 1], blue: pointer[offset + 2])
+                    case (.bgra, 4):
+                        return ScreenshotPixelColor(red: pointer[offset + 2], green: pointer[offset + 1], blue: pointer[offset])
+                    case (.argb, 4):
+                        return ScreenshotPixelColor(red: pointer[offset + 1], green: pointer[offset + 2], blue: pointer[offset + 3])
+                    case (.abgr, 4):
+                        return ScreenshotPixelColor(red: pointer[offset + 3], green: pointer[offset + 2], blue: pointer[offset + 1])
+                    case (_, 3):
+                        return ScreenshotPixelColor(red: pointer[offset], green: pointer[offset + 1], blue: pointer[offset + 2])
+                    default:
+                        break
+                    }
                 }
             }
         }
 
         return sampledSinglePixel(atX: x, y: y)
+    }
+
+    private func ensurePixelDataLoaded() {
+        guard !hasLoadedPixelData else { return }
+        hasLoadedPixelData = true
+        if let image, let data = image.dataProvider?.data, let pointer = CFDataGetBytePtr(data) {
+            pixelData = data
+            bytePointer = pointer
+            dataLength = CFDataGetLength(data)
+        }
     }
 
     private func sampledSinglePixel(atX x: Int, y: Int) -> ScreenshotPixelColor? {
@@ -274,11 +281,15 @@ struct CursorInspector: View {
         ).integral
     }
 
-    private func imagePoint(in image: CGImage) -> CGPoint {
+    static func imagePoint(from point: CGPoint, canvasSize: CGSize, in image: CGImage) -> CGPoint {
         CGPoint(
-            x: min(max(location.x / max(canvasSize.width, 1) * CGFloat(image.width), 0), CGFloat(image.width - 1)),
-            y: min(max(location.y / max(canvasSize.height, 1) * CGFloat(image.height), 0), CGFloat(image.height - 1))
+            x: min(max(point.x / max(canvasSize.width, 1) * CGFloat(image.width), 0), CGFloat(image.width - 1)),
+            y: min(max(point.y / max(canvasSize.height, 1) * CGFloat(image.height), 0), CGFloat(image.height - 1))
         )
+    }
+
+    private func imagePoint(in image: CGImage) -> CGPoint {
+        Self.imagePoint(from: location, canvasSize: canvasSize, in: image)
     }
 
     private static let previewSize: CGFloat = 78

@@ -78,6 +78,7 @@ enum AppUpdaterError: LocalizedError {
     case dmgMountFailed(String)
     case extractionFailed(String)
     case targetNotWritable(String)
+    case stagedUpdateMissing
     case launchSwapperFailed(String)
 
     var errorDescription: String? {
@@ -94,6 +95,8 @@ enum AppUpdaterError: LocalizedError {
             L10n.string("Unable to extract KeyMaster.app from update: \(reason)")
         case .targetNotWritable(let path):
             L10n.string("No write permission for \(path). Move KeyMaster.app to /Applications or update manually.")
+        case .stagedUpdateMissing:
+            L10n.string("The downloaded update is no longer available. Please check for updates and download it again.")
         case .launchSwapperFailed(let reason):
             L10n.string("Unable to launch update installer: \(reason)")
         }
@@ -178,6 +181,12 @@ enum AppUpdater {
         )
     }
 
+    private enum WebCheckOutcome {
+        case available(UpdateRelease)
+        case upToDate
+        case fallbackToAPI
+    }
+
     /// Checks GitHub Releases for a newer version.
     /// Prefers web redirect (avoids GitHub REST API 60 req/hr unauthenticated IP limits) and falls back to REST API.
     static func checkForUpdate(
@@ -189,8 +198,15 @@ enum AppUpdater {
             return try await checkViaRESTAPI(url: customURL, currentVersion: currentVersion, session: session)
         }
 
-        if let webResult = try? await checkViaWebRedirect(currentVersion: currentVersion, session: session) {
-            return webResult
+        if let outcome = try? await checkViaWebRedirect(currentVersion: currentVersion, session: session) {
+            switch outcome {
+            case .available(let release):
+                return release
+            case .upToDate:
+                return nil
+            case .fallbackToAPI:
+                break
+            }
         }
 
         return try await checkViaRESTAPI(
@@ -203,7 +219,7 @@ enum AppUpdater {
     private static func checkViaWebRedirect(
         currentVersion: String,
         session: URLSession
-    ) async throws -> UpdateRelease? {
+    ) async throws -> WebCheckOutcome {
         var request = URLRequest(url: latestReleaseWebURL, timeoutInterval: 15)
         request.httpMethod = "HEAD"
         request.setValue("KeyMaster/\(currentVersion)", forHTTPHeaderField: "User-Agent")
@@ -214,11 +230,11 @@ enum AppUpdater {
               let finalURL = http.url,
               let tag = extractTag(fromReleaseURL: finalURL)
         else {
-            return nil
+            return .fallbackToAPI
         }
 
         guard isNewerVersion(current: currentVersion, candidate: tag) else {
-            return nil
+            return .upToDate
         }
 
         let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
@@ -227,7 +243,7 @@ enum AppUpdater {
               isAllowedDownloadURL(downloadURL),
               await urlExists(downloadURL, currentVersion: currentVersion, session: session)
         else {
-            return nil
+            return .fallbackToAPI
         }
 
         let candidateSHA = URL(string: "\(downloadURL.absoluteString).sha256")
@@ -240,12 +256,14 @@ enum AppUpdater {
             sha256URL = nil
         }
 
-        return UpdateRelease(
-            tag: tag,
-            version: version,
-            assetName: assetName,
-            downloadURL: downloadURL,
-            sha256URL: sha256URL
+        return .available(
+            UpdateRelease(
+                tag: tag,
+                version: version,
+                assetName: assetName,
+                downloadURL: downloadURL,
+                sha256URL: sha256URL
+            )
         )
     }
 
@@ -295,7 +313,7 @@ enum AppUpdater {
 
         let fileManager = FileManager.default
         let tempDir = fileManager.temporaryDirectory.appendingPathComponent(
-            "keymaster-update-\(release.version)-\(ProcessInfo.processInfo.processIdentifier)",
+            "keymaster-update-\(release.version)-\(UUID().uuidString)",
             isDirectory: true
         )
         try? fileManager.removeItem(at: tempDir)
@@ -314,11 +332,12 @@ enum AppUpdater {
                 let rawChecksum = try String(contentsOf: shaFileURL, encoding: .utf8)
                 try? fileManager.removeItem(at: shaFileURL)
 
-                if let expectedHex = parseSHA256Hex(from: rawChecksum) {
-                    let actualHex = try computeSHA256Hex(forFileAt: dmgURL)
-                    guard actualHex == expectedHex else {
-                        throw AppUpdaterError.checksumMismatch(expected: expectedHex, actual: actualHex)
-                    }
+                guard let expectedHex = parseSHA256Hex(from: rawChecksum) else {
+                    throw AppUpdaterError.checksumMismatch(expected: "<invalid checksum file>", actual: "")
+                }
+                let actualHex = try computeSHA256Hex(forFileAt: dmgURL)
+                guard actualHex == expectedHex else {
+                    throw AppUpdaterError.checksumMismatch(expected: expectedHex, actual: actualHex)
                 }
             }
 
@@ -372,12 +391,17 @@ enum AppUpdater {
         request.setValue("KeyMaster/\(currentVersion)", forHTTPHeaderField: "User-Agent")
 
         let (tempFileURL, response) = try await session.download(for: request)
+        let fileManager = FileManager.default
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            try? fileManager.removeItem(at: tempFileURL)
             let code = (response as? HTTPURLResponse)?.statusCode ?? -1
             throw AppUpdaterError.networkFailure("HTTP \(code)")
         }
+        if let finalURL = http.url, !isAllowedDownloadURL(finalURL) {
+            try? fileManager.removeItem(at: tempFileURL)
+            throw AppUpdaterError.untrustedDownloadURL(finalURL.absoluteString)
+        }
 
-        let fileManager = FileManager.default
         if fileManager.fileExists(atPath: destination.path) {
             try fileManager.removeItem(at: destination)
         }
@@ -473,6 +497,11 @@ enum AppUpdater {
     /// Spawns a detached shell helper that waits for this process to exit, swaps the bundle atomically,
     /// clears quarantine attributes, and relaunches KeyMaster.
     static func spawnApplyAndRestart(prepared: PreparedUpdate) throws {
+        let executable = prepared.stagedAppURL.appendingPathComponent("Contents/MacOS/KeyMaster")
+        guard FileManager.default.isExecutableFile(atPath: executable.path) else {
+            throw AppUpdaterError.stagedUpdateMissing
+        }
+
         let targetApp = selectTargetAppBundleURL(currentBundleURL: Bundle.main.bundleURL)
         let parentDir = targetApp.deletingLastPathComponent()
 
@@ -539,9 +568,10 @@ enum AppUpdater {
         process.standardOutput = FileHandle.nullDevice
         process.standardError = stderrPipe
         try process.run()
+        // Drain stderr to EOF before waitUntilExit to avoid a pipe buffer deadlock.
+        let errorData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
 
-        let errorData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
         let stderr = String(data: errorData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return (process.terminationStatus, stderr)
     }
@@ -646,6 +676,7 @@ final class UpdateController: ObservableObject {
     }
 
     func startDownload(for release: UpdateRelease) {
+        guard case .available = state else { return }
         state = .downloading(release)
 
         Task {
@@ -669,6 +700,13 @@ final class UpdateController: ObservableObject {
         do {
             try AppUpdater.spawnApplyAndRestart(prepared: prepared)
             NSApp.terminate(nil)
+        } catch AppUpdaterError.stagedUpdateMissing {
+            state = .idle
+            showAlert(
+                style: .warning,
+                title: L10n.string("Unable to Install Update"),
+                message: AppUpdaterError.stagedUpdateMissing.localizedDescription
+            )
         } catch {
             updaterLogger.error("Restart update failed: \(error.localizedDescription, privacy: .public)")
             showAlert(

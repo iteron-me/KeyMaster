@@ -34,9 +34,14 @@ final class AccessibilityElementScanner: Sendable {
         let pid = targetInfo.pid
         let displayBounds = targetInfo.displayBounds
 
-        return await Task.detached(priority: .userInitiated) {
+        let detached = Task.detached(priority: .userInitiated) {
             Self.scan(processID: pid, displayBounds: displayBounds)
-        }.value
+        }
+        return await withTaskCancellationHandler {
+            await detached.value
+        } onCancel: {
+            detached.cancel()
+        }
     }
 
     private static func scan(processID: pid_t, displayBounds: [CGRect]) -> ScreenNavigationScanResult {
@@ -101,6 +106,11 @@ final class AccessibilityElementScanner: Sendable {
 
             let attrs = AccessibilityService.multipleAttributes(item.element, names: scanAttributes)
 
+            // Skip hidden subtrees completely without enqueuing their children.
+            if let hidden = (attrs[kAXHiddenAttribute] as? NSNumber)?.boolValue, hidden {
+                continue
+            }
+
             if let candidate = candidate(
                 from: item.element,
                 attributes: attrs,
@@ -158,6 +168,10 @@ final class AccessibilityElementScanner: Sendable {
             return nil
         }
 
+        guard !structuralContainerRoles.contains(role) else {
+            return nil
+        }
+
         let actions = AccessibilityService.actionNames(of: element)
         let supportsPress = actions.contains(kAXPressAction)
         let prefersFocus = focusRoles.contains(role)
@@ -166,13 +180,9 @@ final class AccessibilityElementScanner: Sendable {
             return nil
         }
 
-        let title = titleAttributeKeys.lazy
-            .compactMap { attributes[$0] as? String }
-            .first { !$0.isEmpty }
-
         return ScreenNavigationElement(
             role: role,
-            title: title,
+            title: nil,
             frame: frame,
             supportsPress: supportsPress,
             prefersFocus: prefersFocus,
@@ -238,10 +248,10 @@ final class AccessibilityElementScanner: Sendable {
         _ lhs: ScreenNavigationElement,
         _ rhs: ScreenNavigationElement
     ) -> Bool {
-        let lhsArea = area(of: lhs.frame)
-        let rhsArea = area(of: rhs.frame)
-        if abs(lhsArea - rhsArea) > 24 {
-            return lhsArea < rhsArea
+        let lhsBucket = Int((area(of: lhs.frame) / 24).rounded(.down))
+        let rhsBucket = Int((area(of: rhs.frame) / 24).rounded(.down))
+        if lhsBucket != rhsBucket {
+            return lhsBucket < rhsBucket
         }
         return visualOrder(lhs, rhs)
     }
@@ -250,10 +260,18 @@ final class AccessibilityElementScanner: Sendable {
         _ lhs: ScreenNavigationElement,
         _ rhs: ScreenNavigationElement
     ) -> Bool {
-        if abs(lhs.frame.minY - rhs.frame.minY) > 12 {
+        let lhsRow = Int((lhs.frame.minY / 12).rounded(.down))
+        let rhsRow = Int((rhs.frame.minY / 12).rounded(.down))
+        if lhsRow != rhsRow {
+            return lhsRow < rhsRow
+        }
+        if lhs.frame.minX != rhs.frame.minX {
+            return lhs.frame.minX < rhs.frame.minX
+        }
+        if lhs.frame.minY != rhs.frame.minY {
             return lhs.frame.minY < rhs.frame.minY
         }
-        return lhs.frame.minX < rhs.frame.minX
+        return lhs.frame.width < rhs.frame.width
     }
 
     private static func isNearDuplicate(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
@@ -278,25 +296,25 @@ final class AccessibilityElementScanner: Sendable {
         let windowFrame: CGRect?
     }
 
-    private static let titleAttributeKeys = [
-        kAXTitleAttribute,
-        kAXDescriptionAttribute,
-        kAXHelpAttribute,
-        kAXValueAttribute
-    ]
-
     private static let scanAttributes = [
         kAXRoleAttribute,
         kAXEnabledAttribute,
         kAXHiddenAttribute,
         kAXPositionAttribute,
         kAXSizeAttribute,
-        kAXTitleAttribute,
-        kAXDescriptionAttribute,
-        kAXHelpAttribute,
-        kAXValueAttribute,
         kAXChildrenAttribute,
         kAXContentsAttribute
+    ]
+
+    private static let structuralContainerRoles: Set<String> = [
+        kAXWindowRole,
+        kAXScrollAreaRole,
+        kAXSplitGroupRole,
+        kAXToolbarRole,
+        kAXSheetRole,
+        kAXDrawerRole,
+        kAXSplitterRole,
+        kAXScrollBarRole
     ]
 
     private static let actionableRoles: Set<String> = [

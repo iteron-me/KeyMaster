@@ -64,21 +64,7 @@ struct FrostedGlassPanelModifier: ViewModifier {
     }
 }
 
-struct FrostedGlassButtonStyleModifier: ViewModifier {
-    let isProminent: Bool
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if isProminent {
-            content.buttonStyle(.borderedProminent)
-        } else {
-            content.buttonStyle(.bordered)
-        }
-    }
-}
-
 struct KeyboardKeySurfaceModifier: ViewModifier {
-    let tint: Color?
     let isPressed: Bool
     let isHovered: Bool
 
@@ -94,9 +80,11 @@ struct KeyboardKeySurfaceModifier: ViewModifier {
                     .allowsHitTesting(false)
             }
             .overlay {
-                shape
-                    .fill(Color.primary.opacity(isHovered ? 0.045 : 0))
-                    .allowsHitTesting(false)
+                if isHovered {
+                    shape
+                        .fill(Color.primary.opacity(0.045))
+                        .allowsHitTesting(false)
+                }
             }
             .overlay {
                 shape
@@ -107,14 +95,12 @@ struct KeyboardKeySurfaceModifier: ViewModifier {
                     .allowsHitTesting(false)
             }
             .shadow(
-                color: .black.opacity(isHovered && !isPressed ? 0.10 : 0),
-                radius: 5,
-                y: 2
+                color: isHovered && !isPressed ? .black.opacity(0.10) : .clear,
+                radius: isHovered && !isPressed ? 5 : 0,
+                y: isHovered && !isPressed ? 2 : 0
             )
             .offset(y: isPressed ? 1 : (isHovered ? -1 : 0))
             .scaleEffect(isPressed ? 0.985 : (isHovered ? 1.012 : 1))
-            .animation(.easeOut(duration: 0.12), value: isHovered)
-            .animation(.easeOut(duration: 0.08), value: isPressed)
     }
 }
 
@@ -137,18 +123,12 @@ extension View {
         )
     }
 
-    func frostedGlassButtonStyle(isProminent: Bool = false) -> some View {
-        modifier(FrostedGlassButtonStyleModifier(isProminent: isProminent))
-    }
-
     func keyboardKeySurface(
-        tint: Color?,
         isPressed: Bool = false,
         isHovered: Bool = false
     ) -> some View {
         modifier(
             KeyboardKeySurfaceModifier(
-                tint: tint,
                 isPressed: isPressed,
                 isHovered: isHovered
             )

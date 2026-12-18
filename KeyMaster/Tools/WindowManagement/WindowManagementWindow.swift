@@ -5,8 +5,27 @@ import SwiftUI
 final class WindowManagementWindowController: NSObject, NSWindowDelegate {
     static let shared = WindowManagementWindowController()
 
-    private var window: NSWindow?
-    private var hostingController: NSHostingController<AnyView>?
+    private(set) var window: NSWindow?
+    private nonisolated(unsafe) var languageObserver: NSObjectProtocol?
+
+    override init() {
+        super.init()
+        languageObserver = NotificationCenter.default.addObserver(
+            forName: LanguageSettings.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.window?.title = L10n.string("Window Management")
+            }
+        }
+    }
+
+    deinit {
+        if let languageObserver {
+            NotificationCenter.default.removeObserver(languageObserver)
+        }
+    }
 
     func show(appState: AppState) {
         let window = window ?? makeWindow(appState: appState)
@@ -19,8 +38,8 @@ final class WindowManagementWindowController: NSObject, NSWindowDelegate {
         guard notification.object as? NSWindow === window else {
             return
         }
+        window?.delegate = nil
         window = nil
-        hostingController = nil
     }
 
     private func makeWindow(appState: AppState) -> NSWindow {
@@ -42,7 +61,6 @@ final class WindowManagementWindowController: NSObject, NSWindowDelegate {
         window.center()
         window.collectionBehavior = [.managed, .canJoinAllSpaces]
 
-        hostingController = controller
         self.window = window
         return window
     }
@@ -55,6 +73,7 @@ private struct WindowManagementView: View {
 
     @State private var recordingOperation: WindowManagementOperation?
     @State private var monitor: Any?
+    @State private var captureToken: UUID?
     @State private var errorMessage: String?
 
     private let spatialOperations: [WindowManagementOperation] = [
@@ -120,6 +139,18 @@ private struct WindowManagementView: View {
         .onDisappear {
             stopRecording()
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { notification in
+            if let resigned = notification.object as? NSWindow,
+               resigned === WindowManagementWindowController.shared.window {
+                stopRecording()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { notification in
+            if let closing = notification.object as? NSWindow,
+               closing === WindowManagementWindowController.shared.window {
+                stopRecording()
+            }
+        }
     }
 
     private func bindings(for operation: WindowManagementOperation) -> [KeyRule] {
@@ -136,9 +167,14 @@ private struct WindowManagementView: View {
         stopRecording()
         errorMessage = nil
         recordingOperation = operation
-        appState.setShortcutCaptureActive(true)
+        captureToken = appState.beginShortcutCapture()
+        let hostWindow = WindowManagementWindowController.shared.window
 
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if let hostWindow, event.window !== hostWindow {
+                return event
+            }
+
             if event.keyCode == 53 {
                 stopRecording()
                 return nil
@@ -161,7 +197,9 @@ private struct WindowManagementView: View {
                 keyDisplayName: KeyCatalog.displayName(forKeyCode: Int(event.keyCode))
             )
             stopRecording()
-            save(trigger, for: operation)
+            Task { @MainActor in
+                save(trigger, for: operation)
+            }
             return nil
         }
     }
@@ -190,7 +228,10 @@ private struct WindowManagementView: View {
         }
         monitor = nil
         recordingOperation = nil
-        appState.setShortcutCaptureActive(false)
+        if let captureToken {
+            self.captureToken = nil
+            appState.endShortcutCapture(captureToken)
+        }
     }
 
     private static let columns = [

@@ -4,12 +4,14 @@ import SwiftUI
 @MainActor
 final class MainPanelController: NSObject, NSWindowDelegate {
     private let appState: AppState
+    private let interactionCoordinator: MainPanelInteractionCoordinator
     private weak var anchorButton: NSStatusBarButton?
     private var panelWindow: FloatingPanel?
     private let dismissMonitor = PanelDismissMonitor()
 
     init(appState: AppState) {
         self.appState = appState
+        self.interactionCoordinator = MainPanelInteractionCoordinator(appState: appState)
         super.init()
     }
 
@@ -45,11 +47,16 @@ final class MainPanelController: NSObject, NSWindowDelegate {
             },
             onOutsideClick: { [weak self] in
                 self?.close()
+            },
+            onKeyDown: { [weak self, weak window] event in
+                guard let self, let window else { return false }
+                return self.interactionCoordinator.handleKeyDown(event, in: window)
             }
         )
     }
 
     func close() {
+        interactionCoordinator.closeEditor()
         appState.setPanelVisible(false)
         dismissMonitor.stop()
 
@@ -69,15 +76,15 @@ final class MainPanelController: NSObject, NSWindowDelegate {
     }
 
     private func makePanelWindow() -> FloatingPanel {
-        let content = KeyMasterPanelView()
+        let content = KeyMasterPanelView(interaction: interactionCoordinator)
             .environmentObject(appState)
         let controller = FloatingPanel.makeTransparentHostingController(
             rootView: content,
-            size: Self.panelSize
+            size: KeyboardLayoutView.panelSize
         )
 
         let window = FloatingPanel(
-            contentRect: NSRect(origin: .zero, size: Self.panelSize),
+            contentRect: NSRect(origin: .zero, size: KeyboardLayoutView.panelSize),
             styleMask: .borderless,
             allowsMainWindow: true
         )
@@ -139,10 +146,6 @@ final class MainPanelController: NSObject, NSWindowDelegate {
         return buttonWindow.convertToScreen(buttonRect).contains(eventPoint)
     }
 
-    private static let panelSize = NSSize(
-        width: KeyboardLayoutView.panelWidth + 4,
-        height: KeyboardLayoutView.panelHeight + 4
-    )
     private static let panelSpacing: CGFloat = 8
     private static let screenPadding: CGFloat = 8
 }

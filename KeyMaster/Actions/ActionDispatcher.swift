@@ -9,11 +9,40 @@ private let actionLogger = Logger(subsystem: "app.keymaster.mac", category: "Act
 @MainActor
 final class ActionDispatcher {
     static let shared = ActionDispatcher()
+    nonisolated private static let fastActionQueue = DispatchQueue(
+        label: "app.keymaster.FastActionDispatch",
+        qos: .userInteractive
+    )
 
     private let toolRegistry: ToolRegistry
 
     init(toolRegistry: ToolRegistry = .shared) {
         self.toolRegistry = toolRegistry
+    }
+
+    nonisolated static func dispatch(_ rule: KeyRule) {
+        switch rule.action {
+        case .sendKeyStroke(let keyStroke):
+            let sourceModifiers = rule.trigger.modifiers
+            fastActionQueue.async {
+                KeyStrokeSender.send(keyStroke, sourceModifiers: sourceModifiers)
+            }
+        case .lockScreen:
+            let sourceModifiers = rule.trigger.modifiers
+            fastActionQueue.async {
+                KeyStrokeSender.send(
+                    .systemLockScreen,
+                    sourceModifiers: sourceModifiers,
+                    restoresSourceModifiers: false
+                )
+            }
+        case .runCommand(_, let command):
+            CommandRunner.run(command)
+        case .openApp, .openURL, .runTool:
+            Task { @MainActor in
+                ActionDispatcher.shared.perform(rule)
+            }
+        }
     }
 
     func perform(_ rule: KeyRule) {

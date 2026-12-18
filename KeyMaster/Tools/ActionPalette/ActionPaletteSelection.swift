@@ -12,23 +12,16 @@ struct ActionPaletteCapture {
 
 @MainActor
 enum ActionPaletteSelectionReader {
-    static func capture() -> ActionPaletteCapture? {
+    static func capture() async -> ActionPaletteCapture? {
         guard let fallbackScreen = NSScreen.main ?? NSScreen.screens.first else {
             return nil
         }
 
-        let ownProcessID = ProcessInfo.processInfo.processIdentifier
-        guard let application = NSWorkspace.shared.frontmostApplication,
-              application.processIdentifier != ownProcessID,
-              !application.isTerminated
-        else {
+        guard let application = AccessibilityService.frontmostInspectableApplication() else {
             return failure(L10n.string("No active app"), on: fallbackScreen)
         }
 
         let processID = application.processIdentifier
-        let applicationElement = AXUIElementCreateApplication(processID)
-        AccessibilityService.setMessagingTimeout(applicationElement)
-
         guard PermissionService().currentStatus().isAccessibilityTrusted else {
             return ActionPaletteCapture(
                 processID: processID,
@@ -39,21 +32,18 @@ enum ActionPaletteSelectionReader {
             )
         }
 
-        let focusedElement = AccessibilityService.element(applicationElement, kAXFocusedUIElementAttribute)
-        let accessibilityBounds = focusedElement.flatMap(selectionBounds)
-        let screen = accessibilityBounds.flatMap { DisplayGeometry.screenContaining(quartzRect: $0) }
-            ?? AccessibilityService.focusedWindowFrame(for: processID).flatMap { DisplayGeometry.screenContaining(quartzRect: $0) }
+        let axResult = await Task.detached(priority: .userInitiated) {
+            Self.readAccessibilitySelection(processID: processID)
+        }.value
+
+        let screen = axResult.selectionBounds.flatMap { DisplayGeometry.screenContaining(quartzRect: $0) }
+            ?? axResult.windowFrame.flatMap { DisplayGeometry.screenContaining(quartzRect: $0) }
             ?? fallbackScreen
-        let appKitSelectionFrame = accessibilityBounds.map {
-            ActionPaletteGeometry.appKitRect(
-                fromAccessibilityRect: $0,
-                displayBounds: DisplayGeometry.quartzBounds(for: screen),
-                screenFrame: screen.frame
-            )
+        let appKitSelectionFrame = axResult.selectionBounds.map {
+            DisplayGeometry.appKitRect(fromQuartzRect: $0, on: screen)
         }
 
-        guard let focusedElement,
-              let rawText = AccessibilityService.string(focusedElement, kAXSelectedTextAttribute),
+        guard let rawText = axResult.rawText,
               let text = ActionPaletteSupport.selectedText(from: rawText)
         else {
             return ActionPaletteCapture(
@@ -74,6 +64,28 @@ enum ActionPaletteSelectionReader {
         )
     }
 
+    private struct AXSelectionResult: Sendable {
+        let rawText: String?
+        let selectionBounds: CGRect?
+        let windowFrame: CGRect?
+    }
+
+    private nonisolated static func readAccessibilitySelection(processID: pid_t) -> AXSelectionResult {
+        let applicationElement = AXUIElementCreateApplication(processID)
+        AccessibilityService.setMessagingTimeout(applicationElement)
+
+        let focusedElement = AccessibilityService.element(applicationElement, kAXFocusedUIElementAttribute)
+        let bounds = focusedElement.flatMap(selectionBounds)
+        let rawText = focusedElement.flatMap { AccessibilityService.string($0, kAXSelectedTextAttribute) }
+        let windowFrame = bounds == nil ? AccessibilityService.focusedWindowFrame(for: processID) : nil
+
+        return AXSelectionResult(
+            rawText: rawText,
+            selectionBounds: bounds,
+            windowFrame: windowFrame
+        )
+    }
+
     private static func failure(_ message: String, on screen: NSScreen) -> ActionPaletteCapture {
         ActionPaletteCapture(
             processID: nil,
@@ -84,7 +96,7 @@ enum ActionPaletteSelectionReader {
         )
     }
 
-    private static func selectionBounds(of element: AXUIElement) -> CGRect? {
+    private nonisolated static func selectionBounds(of element: AXUIElement) -> CGRect? {
         guard let rangeValue = AccessibilityService.attribute(element, kAXSelectedTextRangeAttribute),
               CFGetTypeID(rangeValue) == AXValueGetTypeID()
         else {

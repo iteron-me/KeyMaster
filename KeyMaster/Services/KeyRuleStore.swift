@@ -1,4 +1,7 @@
 import Foundation
+import OSLog
+
+private let ruleStoreLogger = Logger(subsystem: "app.keymaster.mac", category: "KeyRuleStore")
 
 protocol KeyRuleStore {
     func loadRules() throws -> [KeyRule]
@@ -16,7 +19,6 @@ extension KeyRuleStore {
 }
 
 struct FileKeyRuleStore: KeyRuleStore {
-    private static let applicationSupportName = "KeyMaster"
     private static let legacyApplicationSupportName = "Key" + "Flow"
     private static let rulesFileName = "rules.json"
     private static let actionHistoryFileName = "action-history.json"
@@ -143,7 +145,7 @@ struct FileKeyRuleStore: KeyRuleStore {
             )
             try fileManager.copyItem(at: legacyFileURL, to: destinationFileURL)
         } catch {
-            assertionFailure("Failed to migrate legacy configuration: \(error.localizedDescription)")
+            ruleStoreLogger.error("Failed to migrate legacy configuration: \(error.localizedDescription, privacy: .public)")
         }
     }
 }

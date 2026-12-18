@@ -95,7 +95,8 @@ final class CalendarTodoViewState: ObservableObject {
     }
 
     func goToToday() {
-        selectedDay = CalendarTodoDay(Date())
+        refreshTodayIfNeeded()
+        selectedDay = today
     }
 
     func openDay(_ day: CalendarTodoDay) {

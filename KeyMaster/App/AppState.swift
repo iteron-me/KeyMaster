@@ -27,8 +27,12 @@ final class AppState: ObservableObject {
     private var installedAppsReloadTask: Task<Void, Never>?
     private var isReloadingInstalledApps = false
     private var needsForcedAppsReload = false
-    private var hasLoadedInstalledApps = false
-    private var isShortcutCaptureActive = false
+    private var lastInstalledAppsLoadAt: Date?
+    private var shortcutCaptureTokens: Set<UUID> = []
+    private var rulesVersion: UInt64 = 0
+    private var syncedRulesVersion: UInt64?
+
+    private static let installedAppsRefreshInterval: TimeInterval = 60
 
     init(
         ruleStore: KeyRuleStore = FileKeyRuleStore(),
@@ -106,15 +110,16 @@ final class AppState: ObservableObject {
         recordHistory(for: action)
 
         let key = trigger.shortcutKey
-        if let index = rules.firstIndex(where: { $0.trigger.shortcutKey == key }) {
-            rules[index].trigger = trigger
-            rules[index].name = trigger.displayTitle
-            rules[index].action = action
-            rules[index].updatedAt = Date()
-            let keptID = rules[index].id
-            rules.removeAll { $0.trigger.shortcutKey == key && $0.id != keptID }
+        var updatedRules = rules
+        if let index = updatedRules.firstIndex(where: { $0.trigger.shortcutKey == key }) {
+            updatedRules[index].trigger = trigger
+            updatedRules[index].name = trigger.displayTitle
+            updatedRules[index].action = action
+            updatedRules[index].updatedAt = Date()
+            let keptID = updatedRules[index].id
+            updatedRules.removeAll { $0.trigger.shortcutKey == key && $0.id != keptID }
         } else {
-            rules.append(
+            updatedRules.append(
                 KeyRule(
                     name: trigger.displayTitle,
                     trigger: trigger,
@@ -123,28 +128,43 @@ final class AppState: ObservableObject {
             )
         }
 
+        rules = updatedRules
+        rulesVersion &+= 1
         persistRules()
         syncKeyboardEngine()
     }
 
-    func setShortcutCaptureActive(_ isActive: Bool) {
-        guard isShortcutCaptureActive != isActive else {
+    @discardableResult
+    func beginShortcutCapture() -> UUID {
+        let token = UUID()
+        let wasEmpty = shortcutCaptureTokens.isEmpty
+        shortcutCaptureTokens.insert(token)
+        if wasEmpty {
+            syncKeyboardEngine()
+        }
+        return token
+    }
+
+    func endShortcutCapture(_ token: UUID) {
+        guard shortcutCaptureTokens.remove(token) != nil else {
             return
         }
-
-        isShortcutCaptureActive = isActive
-        syncKeyboardEngine()
+        if shortcutCaptureTokens.isEmpty {
+            syncKeyboardEngine()
+        }
     }
 
     func deleteRule(for key: KeyboardKey, modifiers: Set<ModifierKey>) {
         let shortcutKey = ShortcutKey(modifiers: modifiers, keyCode: key.keyCode)
         rules.removeAll { $0.trigger.shortcutKey == shortcutKey }
+        rulesVersion &+= 1
         persistRules()
         syncKeyboardEngine()
     }
 
     func deleteRule(_ rule: KeyRule) {
         rules.removeAll { $0.id == rule.id }
+        rulesVersion &+= 1
         persistRules()
         syncKeyboardEngine()
     }
@@ -188,7 +208,11 @@ final class AppState: ObservableObject {
     }
 
     func reloadInstalledApps(force: Bool = false) {
-        guard force || !hasLoadedInstalledApps else {
+        let isStale = lastInstalledAppsLoadAt.map {
+            Date().timeIntervalSince($0) >= Self.installedAppsRefreshInterval
+        } ?? true
+
+        guard force || isStale else {
             return
         }
 
@@ -216,8 +240,10 @@ final class AppState: ObservableObject {
                 self.isReloadingInstalledApps = false
 
                 if !wasCancelled {
-                    self.installedApps = apps
-                    self.hasLoadedInstalledApps = true
+                    if self.installedApps != apps {
+                        self.installedApps = apps
+                    }
+                    self.lastInstalledAppsLoadAt = Date()
                 }
 
                 if self.needsForcedAppsReload {
@@ -256,7 +282,8 @@ final class AppState: ObservableObject {
     func replaceConfiguration(with configuration: KeyMasterConfiguration) throws {
         let previousRules = rules
         let previousActionHistory = actionHistory
-        let importedRules = configuration.makeRules()
+        let (importedRules, _) = Self.normalizeRules(configuration.makeRules())
+        let (importedHistory, _) = Self.normalizeActionHistory(configuration.actionHistory, for: importedRules)
 
         do {
             try ruleStore.saveRules(importedRules)
@@ -269,7 +296,7 @@ final class AppState: ObservableObject {
         }
 
         do {
-            try ruleStore.saveActionHistory(configuration.actionHistory)
+            try ruleStore.saveActionHistory(importedHistory)
         } catch {
             do {
                 try ruleStore.saveRules(previousRules)
@@ -288,19 +315,21 @@ final class AppState: ObservableObject {
         }
 
         rules = importedRules
-        actionHistory = configuration.actionHistory
+        rulesVersion &+= 1
+        actionHistory = importedHistory
         syncKeyboardEngine()
     }
 
     private func syncKeyboardEngine() {
         let shouldRun = permissionStatus.canRunShortcutEngine
-            && !isShortcutCaptureActive
+            && shortcutCaptureTokens.isEmpty
             && rules.contains(where: \.isEnabled)
 
         guard shouldRun else {
             if keyboardEngine.isRunning {
                 keyboardEngine.stop()
             }
+            syncedRulesVersion = nil
             if isEngineRunning {
                 isEngineRunning = false
             }
@@ -308,9 +337,13 @@ final class AppState: ObservableObject {
         }
 
         if keyboardEngine.isRunning {
-            keyboardEngine.updateRules(rules)
+            if syncedRulesVersion != rulesVersion {
+                keyboardEngine.updateRules(rules)
+                syncedRulesVersion = rulesVersion
+            }
         } else {
             keyboardEngine.start(rules: rules)
+            syncedRulesVersion = keyboardEngine.isRunning ? rulesVersion : nil
         }
 
         let running = keyboardEngine.isRunning
@@ -321,29 +354,9 @@ final class AppState: ObservableObject {
 
     private func loadPersistedRules() {
         do {
-            var didMigrateRules = false
-            var deduplicated: [KeyRule] = []
-            var indexByShortcut: [ShortcutKey: Int] = [:]
-
-            for var rule in try ruleStore.loadRules() {
-                rule.name = rule.trigger.displayTitle
-                if rule.action.isLegacyLockScreenCommand {
-                    rule.action = .lockScreen
-                    rule.updatedAt = Date()
-                    didMigrateRules = true
-                }
-
-                let key = rule.trigger.shortcutKey
-                if let existingIndex = indexByShortcut[key] {
-                    deduplicated[existingIndex] = rule
-                    didMigrateRules = true
-                } else {
-                    indexByShortcut[key] = deduplicated.count
-                    deduplicated.append(rule)
-                }
-            }
-
-            rules = deduplicated
+            let (normalized, didMigrateRules) = Self.normalizeRules(try ruleStore.loadRules())
+            rules = normalized
+            rulesVersion &+= 1
             if didMigrateRules {
                 persistRules()
             }
@@ -355,28 +368,65 @@ final class AppState: ObservableObject {
 
     private func loadActionHistory() {
         do {
-            var loadedHistory = try ruleStore.loadActionHistory()
-            var didChange = false
-
-            for rule in rules {
-                if loadedHistory.ensureRecorded(rule.action) {
-                    didChange = true
-                }
-            }
-
-            if loadedHistory.removeLegacyCommandPresets() {
-                didChange = true
-            }
-
-            actionHistory = loadedHistory
+            let (normalizedHistory, didChange) = Self.normalizeActionHistory(
+                try ruleStore.loadActionHistory(),
+                for: rules
+            )
+            actionHistory = normalizedHistory
 
             if didChange {
-                try ruleStore.saveActionHistory(loadedHistory)
+                try ruleStore.saveActionHistory(normalizedHistory)
             }
         } catch {
             actionHistory = KeyActionHistory()
             appStateLogger.error("Failed to load action history: \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    private static func normalizeRules(_ rawRules: [KeyRule]) -> (rules: [KeyRule], didMigrate: Bool) {
+        var didMigrate = false
+        var deduplicated: [KeyRule] = []
+        var indexByShortcut: [ShortcutKey: Int] = [:]
+
+        for var rule in rawRules {
+            rule.name = rule.trigger.displayTitle
+            if rule.action.isLegacyLockScreenCommand {
+                rule.action = .lockScreen
+                rule.updatedAt = Date()
+                didMigrate = true
+            }
+
+            let key = rule.trigger.shortcutKey
+            if let existingIndex = indexByShortcut[key] {
+                deduplicated[existingIndex] = rule
+                didMigrate = true
+            } else {
+                indexByShortcut[key] = deduplicated.count
+                deduplicated.append(rule)
+            }
+        }
+
+        return (deduplicated, didMigrate)
+    }
+
+    private static func normalizeActionHistory(
+        _ history: KeyActionHistory,
+        for rules: [KeyRule]
+    ) -> (history: KeyActionHistory, didChange: Bool) {
+        var normalized = history
+        var didChange = false
+
+        for rule in rules {
+            if normalized.ensureRecorded(rule.action) {
+                didChange = true
+            }
+        }
+
+        if normalized.removeLegacyCommandPresets() {
+            didChange = true
+        }
+
+        return (normalized, didChange)
     }
 
     private func persistRules() {

@@ -1,15 +1,14 @@
 import SwiftUI
 
 struct KeyMasterPanelView: View {
-    @EnvironmentObject private var appState: AppState
-    @Environment(\.scenePhase) private var scenePhase
+    let interaction: MainPanelInteractionCoordinator
 
     var body: some View {
-        KeyboardLayoutView()
+        KeyboardLayoutView(interaction: interaction)
             .padding(2)
             .frame(
-                width: KeyboardLayoutView.panelWidth + 4,
-                height: KeyboardLayoutView.panelHeight + 4
+                width: KeyboardLayoutView.panelSize.width,
+                height: KeyboardLayoutView.panelSize.height
             )
             .contentShape(Rectangle())
             .frostedGlassPanel(
@@ -18,14 +17,5 @@ struct KeyMasterPanelView: View {
                 usesMaterial: true,
                 showsShadow: false
             )
-            .onAppear {
-                appState.refreshPermissions()
-                appState.reloadInstalledApps()
-            }
-            .onChange(of: scenePhase) { _, newPhase in
-                if newPhase == .active {
-                    appState.refreshPermissions()
-                }
-            }
     }
 }

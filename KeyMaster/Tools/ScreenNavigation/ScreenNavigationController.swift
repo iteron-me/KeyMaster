@@ -11,6 +11,17 @@ final class ScreenNavigationController {
     private var session: ScreenNavigationSession?
     private var scanTask: Task<Void, Never>?
     private var transientMessageID: UUID?
+    private nonisolated(unsafe) var appActivationObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var globalMouseMonitor: Any?
+
+    deinit {
+        if let appActivationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(appActivationObserver)
+        }
+        if let globalMouseMonitor {
+            NSEvent.removeMonitor(globalMouseMonitor)
+        }
+    }
 
     func beginNavigation() {
         cancelNavigation()
@@ -42,7 +53,8 @@ final class ScreenNavigationController {
 
             let session = ScreenNavigationSession(processID: processID, elements: elements)
             self.session = session
-            keyboardMonitor.start { [weak self] input in
+            installDismissObservers(targetProcessID: processID)
+            keyboardMonitor.start(mode: .full) { [weak self] input in
                 self?.handle(input)
             }
             overlayController.show(targets: elements.map(\.hintTarget))
@@ -60,8 +72,47 @@ final class ScreenNavigationController {
         scanTask = nil
         transientMessageID = nil
         session = nil
+        removeDismissObservers()
         keyboardMonitor.stop()
         overlayController.close()
+    }
+
+    private func installDismissObservers(targetProcessID: pid_t) {
+        removeDismissObservers()
+
+        appActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app.processIdentifier != targetProcessID
+            else {
+                return
+            }
+            MainActor.assumeIsolated {
+                self?.cancelNavigation()
+            }
+        }
+
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.cancelNavigation()
+            }
+        }
+    }
+
+    private func removeDismissObservers() {
+        if let appActivationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(appActivationObserver)
+            self.appActivationObserver = nil
+        }
+        if let globalMouseMonitor {
+            NSEvent.removeMonitor(globalMouseMonitor)
+            self.globalMouseMonitor = nil
+        }
     }
 
     private func handle(_ input: ScreenNavigationKeyInput) {
@@ -103,7 +154,7 @@ final class ScreenNavigationController {
         let messageID = UUID()
         transientMessageID = messageID
 
-        keyboardMonitor.start { [weak self] input in
+        keyboardMonitor.start(mode: .escapeOnly) { [weak self] input in
             if case .escape = input {
                 self?.cancelNavigation()
             }

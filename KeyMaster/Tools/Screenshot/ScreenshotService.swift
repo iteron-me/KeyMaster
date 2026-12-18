@@ -144,23 +144,38 @@ enum ScreenshotService {
         }
     }
 
+    struct PasteboardPayload: Sendable {
+        let pngData: Data
+        let tiffData: Data?
+    }
+
+    static func encodePasteboardPayload(for image: NSImage) throws -> PasteboardPayload {
+        guard let pngData = pngData(from: image) else {
+            throw ScreenshotError.exportFailed
+        }
+        return PasteboardPayload(pngData: pngData, tiffData: image.tiffRepresentation)
+    }
+
+    static func writePasteboardPayload(
+        _ payload: PasteboardPayload,
+        pasteboard: NSPasteboard = .general
+    ) throws {
+        pasteboard.clearContents()
+        pasteboard.declareTypes(payload.tiffData == nil ? [.png] : [.png, .tiff], owner: nil)
+        guard pasteboard.setData(payload.pngData, forType: .png) else {
+            throw ScreenshotError.exportFailed
+        }
+        if let tiffData = payload.tiffData {
+            pasteboard.setData(tiffData, forType: .tiff)
+        }
+    }
+
     static func copyToPasteboard(
         _ image: NSImage,
         pasteboard: NSPasteboard = .general
     ) throws {
-        guard let pngData = pngData(from: image) else {
-            throw ScreenshotError.exportFailed
-        }
-
-        let tiffData = image.tiffRepresentation
-        pasteboard.clearContents()
-        pasteboard.declareTypes(tiffData == nil ? [.png] : [.png, .tiff], owner: nil)
-        guard pasteboard.setData(pngData, forType: .png) else {
-            throw ScreenshotError.exportFailed
-        }
-        if let tiffData {
-            pasteboard.setData(tiffData, forType: .tiff)
-        }
+        let payload = try encodePasteboardPayload(for: image)
+        try writePasteboardPayload(payload, pasteboard: pasteboard)
     }
 
     private static func clamped(_ rect: CGRect, to size: CGSize) -> CGRect {

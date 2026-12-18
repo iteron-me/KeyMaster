@@ -43,6 +43,7 @@ struct ScreenshotSelectionView: View {
     @State private var hoveredToolbarItem: ScreenshotToolbarItem?
     @State private var toolbarBounds = CGRect.zero
     @State private var toolbarItemBounds: [ScreenshotToolbarItem: CGRect] = [:]
+    @State private var lastAppliedCursorKind: ScreenshotCursorKind?
     @FocusState private var isTextFieldFocused: Bool
 
     var body: some View {
@@ -426,13 +427,19 @@ struct ScreenshotSelectionView: View {
             if copiedColorHex != nil {
                 copiedColorHex = nil
             }
-            currentCursorKind.apply()
+            applyCursorIfChanged(currentCursorKind)
         case .ended:
             mouseLocation = nil
             isHoveringToolbar = false
             hoveredToolbarItem = nil
-            ScreenshotCursorKind.arrow.apply()
+            applyCursorIfChanged(.arrow)
         }
+    }
+
+    private func applyCursorIfChanged(_ kind: ScreenshotCursorKind) {
+        guard lastAppliedCursorKind != kind else { return }
+        lastAppliedCursorKind = kind
+        kind.apply()
     }
 
     private func handleTap(at location: CGPoint) {
@@ -721,7 +728,7 @@ struct ScreenshotSelectionView: View {
             return false
         }
 
-        guard let color = pixelSampler.pixelColor(at: imagePoint(from: mouseLocation, canvasSize: size, in: screenImage)) else {
+        guard let color = pixelSampler.pixelColor(at: CursorInspector.imagePoint(from: mouseLocation, canvasSize: size, in: screenImage)) else {
             return false
         }
 
@@ -798,13 +805,6 @@ struct ScreenshotSelectionView: View {
         CGPoint(
             x: min(max(point.x, 0), size.width),
             y: min(max(point.y, 0), size.height)
-        )
-    }
-
-    private func imagePoint(from point: CGPoint, canvasSize: CGSize, in image: CGImage) -> CGPoint {
-        CGPoint(
-            x: min(max(point.x / max(canvasSize.width, 1) * CGFloat(image.width), 0), CGFloat(image.width - 1)),
-            y: min(max(point.y / max(canvasSize.height, 1) * CGFloat(image.height), 0), CGFloat(image.height - 1))
         )
     }
 
@@ -1383,7 +1383,13 @@ private struct ScreenshotShortcutHandlingView: NSViewRepresentable {
 
 private final class ShortcutHandlingNSView: NSView {
     weak var handlers: ScreenshotShortcutHandlingView.Coordinator?
-    private var monitor: Any?
+    private nonisolated(unsafe) var monitor: Any?
+
+    deinit {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+        }
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()

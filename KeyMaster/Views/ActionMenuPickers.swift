@@ -93,14 +93,68 @@ struct AppActionPicker: View {
     }
 }
 
+@MainActor
+private final class ShortcutCaptureSession: ObservableObject {
+    @Published private(set) var isCapturing = false
+
+    private nonisolated(unsafe) var monitor: Any?
+    private weak var appState: AppState?
+    private var captureToken: UUID?
+
+    deinit {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+        }
+        if let appState, let captureToken {
+            Task { @MainActor in
+                appState.endShortcutCapture(captureToken)
+            }
+        }
+    }
+
+    func start(appState: AppState, onCapture: @escaping @MainActor (KeyStroke) -> Void) {
+        stop()
+        self.appState = appState
+        captureToken = appState.beginShortcutCapture()
+        isCapturing = true
+
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+            guard let self else { return event }
+            if event.keyCode == 53, ModifierLayerMonitor.modifiers(from: event.modifierFlags).isEmpty {
+                self.stop()
+                return nil
+            }
+            guard let keyStroke = KeyStroke(event: event) else {
+                return event
+            }
+            self.stop()
+            onCapture(keyStroke)
+            return nil
+        }
+    }
+
+    func stop() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+        if let captureToken, let appState {
+            self.captureToken = nil
+            appState.endShortcutCapture(captureToken)
+        }
+        if isCapturing {
+            isCapturing = false
+        }
+    }
+}
+
 struct KeyMappingPicker: View {
     let selectedKeyStroke: KeyStroke?
     let select: (KeyStroke) -> Void
 
     @EnvironmentObject private var appState: AppState
+    @StateObject private var captureSession = ShortcutCaptureSession()
     @State private var capturedKeyStroke: KeyStroke?
-    @State private var isCapturing = false
-    @State private var monitor: Any?
 
     private var currentKeyStroke: KeyStroke? {
         capturedKeyStroke ?? selectedKeyStroke
@@ -110,7 +164,7 @@ struct KeyMappingPicker: View {
         VStack(alignment: .leading, spacing: 8) {
             Button(action: toggleCapture) {
                 Label(
-                    isCapturing ? L10n.string("Press Target Keys") : L10n.string("Record Target"),
+                    captureSession.isCapturing ? L10n.string("Press Target Keys") : L10n.string("Record Target"),
                     systemImage: "record.circle"
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -177,44 +231,20 @@ struct KeyMappingPicker: View {
         }
         .onChange(of: selectedKeyStroke) { _, newSelectedKeyStroke in
             capturedKeyStroke = newSelectedKeyStroke
-            stopCapture()
+            captureSession.stop()
         }
         .onDisappear {
-            stopCapture()
+            captureSession.stop()
         }
     }
 
     private func toggleCapture() {
-        isCapturing ? stopCapture() : startCapture()
-    }
-
-    private func startCapture() {
-        stopCapture()
-        isCapturing = true
-        appState.setShortcutCaptureActive(true)
-
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { event in
-            if event.keyCode == 53, ModifierLayerMonitor.modifiers(from: event.modifierFlags).isEmpty {
-                stopCapture()
-                return nil
+        if captureSession.isCapturing {
+            captureSession.stop()
+        } else {
+            captureSession.start(appState: appState) { keyStroke in
+                capturedKeyStroke = keyStroke
             }
-            guard let keyStroke = KeyStroke(event: event) else {
-                return event
-            }
-            capturedKeyStroke = keyStroke
-            stopCapture()
-            return nil
-        }
-    }
-
-    private func stopCapture() {
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-            self.monitor = nil
-        }
-        if isCapturing {
-            isCapturing = false
-            appState.setShortcutCaptureActive(false)
         }
     }
 }
@@ -331,7 +361,7 @@ struct CommandActionPicker: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
 
-            LazyVStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
                 ForEach(toolRows) { row in
                     ActionMenuRow(
                         title: row.title,
