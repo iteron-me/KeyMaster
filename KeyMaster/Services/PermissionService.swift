@@ -1,7 +1,13 @@
 import AppKit
 import ApplicationServices
 
-struct PermissionStatus: Equatable {
+protocol PermissionChecking: Sendable {
+    func currentStatus() -> PermissionStatus
+    func requestAccessibilityPermission()
+    func requestListenEventPermission()
+}
+
+struct PermissionStatus: Equatable, Sendable {
     var isAccessibilityTrusted = false
     var canListenToEvents = false
 
@@ -10,7 +16,7 @@ struct PermissionStatus: Equatable {
     }
 }
 
-struct PermissionService {
+struct PermissionService: PermissionChecking {
     func currentStatus() -> PermissionStatus {
         PermissionStatus(
             isAccessibilityTrusted: AXIsProcessTrusted(),

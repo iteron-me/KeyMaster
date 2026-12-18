@@ -16,10 +16,19 @@ final class AnchoredFloatingWindowPresenter: NSObject, NSWindowDelegate {
     private var hostingController: NSHostingController<AnyView>?
     private weak var sourceView: NSView?
     private weak var parentWindow: NSWindow?
-    private var parentWindowCloseObserver: NSObjectProtocol?
-    private var outsideClickMonitor: Any?
+    private nonisolated(unsafe) var parentWindowCloseObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var outsideClickMonitor: Any?
     private var closeHandler: (() -> Void)?
     private var isClosing = false
+
+    deinit {
+        if let parentWindowCloseObserver {
+            NotificationCenter.default.removeObserver(parentWindowCloseObserver)
+        }
+        if let outsideClickMonitor {
+            NSEvent.removeMonitor(outsideClickMonitor)
+        }
+    }
 
     func present<Content: View>(
         from sourceView: NSView,
@@ -108,8 +117,11 @@ final class AnchoredFloatingWindowPresenter: NSObject, NSWindowDelegate {
         window.makeKey()
 
         DispatchQueue.main.async { [weak window] in
-            window?.makeMain()
-            window?.makeKey()
+            guard let window, window.isVisible else {
+                return
+            }
+            window.makeMain()
+            window.makeKey()
         }
     }
 

@@ -5,9 +5,14 @@ final class CalendarTodoStore: ObservableObject {
     static let shared = CalendarTodoStore()
     static let currentFormatVersion = 1
 
-    @Published private(set) var todos: [CalendarTodo] = []
+    @Published private(set) var todos: [CalendarTodo] = [] {
+        didSet {
+            rebuildDayIndex()
+        }
+    }
     @Published private(set) var errorMessage: String?
 
+    private var todosByDay: [CalendarTodoDay: [CalendarTodo]] = [:]
     private let fileURL: URL
     private let fileManager: FileManager
     private let encoder: JSONEncoder
@@ -31,10 +36,14 @@ final class CalendarTodoStore: ObservableObject {
         self.encoder = encoder
 
         let decoder = JSONDecoder()
+        let standardDateStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
         decoder.dateDecodingStrategy = .custom { decoder in
             let container = try decoder.singleValueContainer()
             let value = try container.decode(String.self)
-            return try dateStyle.parse(value)
+            if let fractional = try? dateStyle.parse(value) {
+                return fractional
+            }
+            return try standardDateStyle.parse(value)
         }
         self.decoder = decoder
 
@@ -42,11 +51,15 @@ final class CalendarTodoStore: ObservableObject {
     }
 
     func todos(on day: CalendarTodoDay) -> [CalendarTodo] {
-        todos.filter { $0.day == day }
+        todosByDay[day] ?? []
     }
 
     func count(on day: CalendarTodoDay) -> Int {
-        todos.lazy.filter { $0.day == day }.count
+        todosByDay[day]?.count ?? 0
+    }
+
+    private func rebuildDayIndex() {
+        todosByDay = Dictionary(grouping: todos, by: \.day)
     }
 
     @discardableResult
@@ -253,14 +266,7 @@ final class CalendarTodoStore: ObservableObject {
     }
 
     private static func defaultFileURL() -> URL {
-        let applicationSupport = FileManager.default
-            .urls(for: .applicationSupportDirectory, in: .userDomainMask)
-            .first ?? FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support", isDirectory: true)
-
-        return applicationSupport
-            .appendingPathComponent("KeyMaster", isDirectory: true)
-            .appendingPathComponent("todos.json")
+        AppSupportStorage.fileURL(named: "todos.json")
     }
 }
 

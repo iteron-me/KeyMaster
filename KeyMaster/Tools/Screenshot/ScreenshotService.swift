@@ -1,7 +1,14 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import OSLog
 import ScreenCaptureKit
+
+private let screenshotServiceLogger = Logger(subsystem: "app.keymaster.mac", category: "ScreenshotService")
+
+private struct SendableDisplayBox: @unchecked Sendable {
+    let display: SCDisplay
+}
 
 enum ScreenshotService {
     static func requestScreenCaptureAccessIfNeeded() -> Bool {
@@ -57,12 +64,57 @@ enum ScreenshotService {
         )
     }
 
+    static func previewImages(
+        for requests: [(displayID: CGDirectDisplayID, size: CGSize)]
+    ) async -> [CGDirectDisplayID: CGImage] {
+        guard !requests.isEmpty else { return [:] }
+
+        let content: SCShareableContent
+        do {
+            content = try await SCShareableContent.current
+        } catch {
+            screenshotServiceLogger.error("Failed to fetch shareable content: \(error.localizedDescription, privacy: .public)")
+            return [:]
+        }
+
+        let displaysByID = Dictionary(uniqueKeysWithValues: content.displays.map { ($0.displayID, SendableDisplayBox(display: $0)) })
+
+        return await withTaskGroup(of: (CGDirectDisplayID, CGImage?).self) { group in
+            for request in requests {
+                guard let box = displaysByID[request.displayID] else { continue }
+                let displayID = request.displayID
+                let size = request.size
+                group.addTask {
+                    do {
+                        let image = try await captureDisplayPreview(display: box.display, size: size)
+                        return (displayID, image)
+                    } catch {
+                        screenshotServiceLogger.error("Failed to capture preview for display \(displayID): \(error.localizedDescription, privacy: .public)")
+                        return (displayID, nil)
+                    }
+                }
+            }
+
+            var previews: [CGDirectDisplayID: CGImage] = [:]
+            for await (displayID, image) in group {
+                if let image {
+                    previews[displayID] = image
+                }
+            }
+            return previews
+        }
+    }
+
     static func previewImage(size: CGSize, on displayID: CGDirectDisplayID) async throws -> CGImage {
         let content = try await SCShareableContent.current
         guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
             throw ScreenshotError.displayNotFound
         }
 
+        return try await captureDisplayPreview(display: display, size: size)
+    }
+
+    private static func captureDisplayPreview(display: SCDisplay, size: CGSize) async throws -> CGImage {
         let filter = SCContentFilter(display: display, excludingWindows: [])
         let scale = max(CGFloat(filter.pointPixelScale), 1)
         let captureRect = pixelAligned(
@@ -162,7 +214,8 @@ enum ScreenshotService {
 
         // Rasterize immediately. Lazy drawing-handler images often fail to encode
         // PNG/TIFF for large annotated crops, so chat apps paste nothing.
-        return try rasterizedImage(size: imageSize) { targetRect in
+        let colorSpace = image.cgImage(forProposedRect: nil, context: nil, hints: nil)?.colorSpace
+        return try rasterizedImage(size: imageSize, colorSpace: colorSpace) { targetRect in
             image.draw(
                 in: targetRect,
                 from: sourceRect,
@@ -188,17 +241,24 @@ enum ScreenshotService {
 
     private static func rasterizedImage(
         size: CGSize,
+        colorSpace: CGColorSpace? = nil,
         draw: (CGRect) -> Void
     ) throws -> NSImage {
         let width = max(Int(size.width.rounded(.toNearestOrAwayFromZero)), 1)
         let height = max(Int(size.height.rounded(.toNearestOrAwayFromZero)), 1)
+        let resolvedColorSpace: CGColorSpace = {
+            if let colorSpace, colorSpace.model == .rgb {
+                return colorSpace
+            }
+            return CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        }()
         guard let context = CGContext(
             data: nil,
             width: width,
             height: height,
             bitsPerComponent: 8,
             bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(),
+            space: resolvedColorSpace,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else {
             throw ScreenshotError.exportFailed

@@ -62,9 +62,15 @@ struct WindowManagementTool: KeyMasterTool {
     var title: String { L10n.string("Window Management") }
     var subtitle: String { L10n.string("Move and resize the focused window") }
     let systemImage = "rectangle.split.2x1"
+    let menuPlacement: ToolMenuPlacement = .hidden
+    let isSelectableInKeyPicker = false
 
     var defaultInvocation: ToolInvocation {
         WindowManagementOperation.leftHalf.invocation
+    }
+
+    func localizedDisplayName(for invocation: ToolInvocation) -> String {
+        WindowManagementOperation(invocation: invocation)?.title ?? title
     }
 
     @MainActor
@@ -154,6 +160,7 @@ final class WindowManagementExecutor {
     static let shared = WindowManagementExecutor()
 
     private var restoreFrames: [WindowIdentity: CGRect] = [:]
+    private static let maxRestoreEntries = 64
 
     func perform(_ operation: WindowManagementOperation) {
         guard PermissionService().currentStatus().isAccessibilityTrusted,
@@ -162,16 +169,18 @@ final class WindowManagementExecutor {
             return
         }
 
-        let identity = WindowIdentity(processID: target.processID, accessibilityHash: CFHash(target.element))
+        let identity = WindowIdentity(processID: target.processID, element: AXElementRef(target.element))
         if operation == .restore {
-            guard let frame = restoreFrames[identity], setFrame(frame, of: target.element) else {
+            guard let frame = restoreFrames[identity],
+                  AccessibilityService.setFrame(target.element, to: frame)
+            else {
                 return
             }
             restoreFrames.removeValue(forKey: identity)
             return
         }
 
-        guard let sourceScreen = screen(containing: target.frame) else {
+        guard let sourceScreen = DisplayGeometry.screenContaining(quartzRect: target.frame) else {
             return
         }
 
@@ -182,162 +191,64 @@ final class WindowManagementExecutor {
             }
             destinationFrame = WindowManagementGeometry.movedFrame(
                 target.frame,
-                from: accessibilityVisibleFrame(for: sourceScreen),
-                to: accessibilityVisibleFrame(for: destinationScreen)
+                from: DisplayGeometry.visibleQuartzBounds(for: sourceScreen),
+                to: DisplayGeometry.visibleQuartzBounds(for: destinationScreen)
             )
         } else {
             destinationFrame = WindowManagementGeometry.frame(
                 for: operation,
                 windowFrame: target.frame,
-                visibleFrame: accessibilityVisibleFrame(for: sourceScreen)
+                visibleFrame: DisplayGeometry.visibleQuartzBounds(for: sourceScreen)
             )
         }
 
         guard let destinationFrame else {
             return
         }
-        if setFrame(destinationFrame, of: target.element) {
-            restoreFrames[identity] = target.frame
+        if AccessibilityService.setFrame(target.element, to: destinationFrame) {
+            if restoreFrames[identity] == nil {
+                if restoreFrames.count >= Self.maxRestoreEntries, let firstKey = restoreFrames.keys.first {
+                    restoreFrames.removeValue(forKey: firstKey)
+                }
+                restoreFrames[identity] = target.frame
+            }
         }
     }
 
     private func focusedWindow() -> FocusedWindow? {
-        let ownProcessID = ProcessInfo.processInfo.processIdentifier
-        let processID: pid_t?
-        if let application = NSWorkspace.shared.frontmostApplication,
-           application.processIdentifier != ownProcessID,
-           !application.isTerminated {
-            processID = application.processIdentifier
-        } else {
-            processID = topmostWindowOwner(excluding: ownProcessID)
-        }
-
-        guard let processID else {
+        guard let app = AccessibilityService.frontmostInspectableApplication(minimumWindowSize: 1) else {
             return nil
         }
-        let applicationElement = AXUIElementCreateApplication(processID)
-        guard let window = elementAttribute(applicationElement, kAXFocusedWindowAttribute),
-              let frame = frame(of: window),
+
+        let appElement = AXUIElementCreateApplication(app.processIdentifier)
+        AccessibilityService.setMessagingTimeout(appElement)
+        guard let window = AccessibilityService.element(appElement, kAXFocusedWindowAttribute),
+              let frame = AccessibilityService.frame(of: window),
               frame.width > 0,
               frame.height > 0
         else {
             return nil
         }
-        return FocusedWindow(processID: processID, element: window, frame: frame)
-    }
-
-    private func topmostWindowOwner(excluding processID: pid_t) -> pid_t? {
-        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-        guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
-            return nil
-        }
-        return windows.first { window in
-            guard let owner = window[kCGWindowOwnerPID as String] as? pid_t,
-                  owner != processID,
-                  let layer = window[kCGWindowLayer as String] as? Int,
-                  layer == 0,
-                  let alpha = window[kCGWindowAlpha as String] as? Double,
-                  alpha > 0
-            else {
-                return false
-            }
-            return true
-        }?[kCGWindowOwnerPID as String] as? pid_t
-    }
-
-    private func screen(containing frame: CGRect) -> NSScreen? {
-        guard let screen = NSScreen.screens.max(by: { lhs, rhs in
-            intersectionArea(frame, displayBounds(for: lhs)) < intersectionArea(frame, displayBounds(for: rhs))
-        }), intersectionArea(frame, displayBounds(for: screen)) > 0 else {
-            return nil
-        }
-        return screen
+        return FocusedWindow(processID: app.processIdentifier, element: window, frame: frame)
     }
 
     private func nextScreen(after current: NSScreen) -> NSScreen? {
-        let screens = NSScreen.screens.sorted {
-            let lhs = displayBounds(for: $0)
-            let rhs = displayBounds(for: $1)
-            return lhs.minX == rhs.minX ? lhs.minY < rhs.minY : lhs.minX < rhs.minX
+        let screensWithBounds: [(screen: NSScreen, bounds: CGRect)] = NSScreen.screens.map { screen in
+            (screen: screen, bounds: DisplayGeometry.quartzBounds(for: screen))
         }
-        guard screens.count > 1,
-              let index = screens.firstIndex(where: { $0 === current })
+        let sorted = screensWithBounds.sorted { lhs, rhs in
+            if lhs.bounds.minX == rhs.bounds.minX {
+                return lhs.bounds.minY < rhs.bounds.minY
+            }
+            return lhs.bounds.minX < rhs.bounds.minX
+        }
+
+        guard sorted.count > 1,
+              let index = sorted.firstIndex(where: { $0.screen === current })
         else {
             return nil
         }
-        return screens[(index + 1) % screens.count]
-    }
-
-    private func accessibilityVisibleFrame(for screen: NSScreen) -> CGRect {
-        let displayFrame = displayBounds(for: screen)
-        let visibleFrame = screen.visibleFrame
-        return CGRect(
-            x: displayFrame.minX + visibleFrame.minX - screen.frame.minX,
-            y: displayFrame.minY + screen.frame.maxY - visibleFrame.maxY,
-            width: visibleFrame.width,
-            height: visibleFrame.height
-        )
-    }
-
-    private func displayBounds(for screen: NSScreen) -> CGRect {
-        let key = NSDeviceDescriptionKey("NSScreenNumber")
-        guard let number = screen.deviceDescription[key] as? NSNumber else {
-            return screen.frame
-        }
-        return CGDisplayBounds(CGDirectDisplayID(number.uint32Value))
-    }
-
-    private func intersectionArea(_ lhs: CGRect, _ rhs: CGRect) -> CGFloat {
-        let intersection = lhs.intersection(rhs)
-        return intersection.isNull ? 0 : intersection.width * intersection.height
-    }
-
-    private func setFrame(_ frame: CGRect, of element: AXUIElement) -> Bool {
-        var position = frame.origin
-        var size = frame.size
-        guard let positionValue = AXValueCreate(.cgPoint, &position),
-              let sizeValue = AXValueCreate(.cgSize, &size)
-        else {
-            return false
-        }
-        let sizeResult = AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, sizeValue)
-        let positionResult = AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, positionValue)
-        return sizeResult == .success && positionResult == .success
-    }
-
-    private func frame(of element: AXUIElement) -> CGRect? {
-        guard let positionValue = attributeValue(element, kAXPositionAttribute),
-              CFGetTypeID(positionValue) == AXValueGetTypeID(),
-              let sizeValue = attributeValue(element, kAXSizeAttribute),
-              CFGetTypeID(sizeValue) == AXValueGetTypeID()
-        else {
-            return nil
-        }
-        var position = CGPoint.zero
-        var size = CGSize.zero
-        guard AXValueGetValue(positionValue as! AXValue, .cgPoint, &position),
-              AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
-        else {
-            return nil
-        }
-        return CGRect(origin: position, size: size)
-    }
-
-    private func attributeValue(_ element: AXUIElement, _ attribute: String) -> AnyObject? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else {
-            return nil
-        }
-        return value as AnyObject?
-    }
-
-    private func elementAttribute(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
-        guard let value = attributeValue(element, attribute),
-              CFGetTypeID(value) == AXUIElementGetTypeID()
-        else {
-            return nil
-        }
-        return (value as! AXUIElement)
+        return sorted[(index + 1) % sorted.count].screen
     }
 }
 
@@ -349,5 +260,5 @@ private struct FocusedWindow {
 
 private struct WindowIdentity: Hashable {
     let processID: pid_t
-    let accessibilityHash: CFHashCode
+    let element: AXElementRef
 }

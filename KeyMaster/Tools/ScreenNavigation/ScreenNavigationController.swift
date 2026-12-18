@@ -9,12 +9,23 @@ final class ScreenNavigationController {
     private let overlayController = ScreenNavigationOverlayController()
     private let keyboardMonitor = ScreenNavigationKeyboardMonitor()
     private var session: ScreenNavigationSession?
+    private var scanTask: Task<Void, Never>?
     private var transientMessageID: UUID?
 
     func beginNavigation() {
         cancelNavigation()
 
-        switch scanner.scanFrontmostApplication() {
+        let task = Task { [weak self] in
+            guard let self else { return }
+            let result = await scanner.scanFrontmostApplication()
+            guard !Task.isCancelled else { return }
+            self.applyScanResult(result)
+        }
+        scanTask = task
+    }
+
+    private func applyScanResult(_ result: ScreenNavigationScanResult) {
+        switch result {
         case .success(let processID, let scannedElements):
             transientMessageID = nil
             let hints = HintGenerator.generate(count: scannedElements.count)
@@ -45,6 +56,8 @@ final class ScreenNavigationController {
     }
 
     func cancelNavigation() {
+        scanTask?.cancel()
+        scanTask = nil
         transientMessageID = nil
         session = nil
         keyboardMonitor.stop()

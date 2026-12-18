@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 
 struct InstalledApp: Identifiable, Hashable, Sendable {
@@ -10,6 +9,7 @@ struct InstalledApp: Identifiable, Hashable, Sendable {
 
 struct AppDiscoveryService: Sendable {
     func installedApps() -> [InstalledApp] {
+        // Higher-priority roots come first; earlier entries win on duplicate bundle IDs.
         let roots = [
             URL(fileURLWithPath: "/Applications", isDirectory: true),
             FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications", isDirectory: true),
@@ -21,27 +21,21 @@ struct AppDiscoveryService: Sendable {
         for root in roots {
             guard let enumerator = FileManager.default.enumerator(
                 at: root,
-                includingPropertiesForKeys: [.isApplicationKey],
+                includingPropertiesForKeys: [.localizedNameKey],
                 options: [.skipsHiddenFiles, .skipsPackageDescendants]
             ) else {
                 continue
             }
 
             for case let url as URL in enumerator where url.pathExtension == "app" {
-                guard
-                    let bundle = Bundle(url: url),
-                    let bundleIdentifier = bundle.bundleIdentifier
-                else {
-                    continue
-                }
-
-                appsByBundleIdentifier[bundleIdentifier] = InstalledApp(
-                    id: bundleIdentifier,
-                    name: Self.displayName(for: bundle, at: url),
-                    bundleIdentifier: bundleIdentifier,
-                    url: url
-                )
+                registerApp(at: url, into: &appsByBundleIdentifier)
             }
+        }
+
+        // Finder lives in CoreServices rather than /System/Applications.
+        let finderURL = URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app", isDirectory: true)
+        if FileManager.default.fileExists(atPath: finderURL.path) {
+            registerApp(at: finderURL, into: &appsByBundleIdentifier)
         }
 
         return appsByBundleIdentifier.values.sorted {
@@ -49,100 +43,51 @@ struct AppDiscoveryService: Sendable {
         }
     }
 
-    private static func displayName(for bundle: Bundle, at url: URL) -> String {
-        if let localizedDisplayName = localizedInfoPlistStringsDisplayName(for: bundle),
-           let displayName = normalizedDisplayName(localizedDisplayName),
-           !displayName.isEmpty {
+    private func registerApp(at url: URL, into appsByBundleIdentifier: inout [String: InstalledApp]) {
+        guard let info = infoDictionary(forAppAt: url),
+              let bundleIdentifier = info["CFBundleIdentifier"] as? String,
+              !bundleIdentifier.isEmpty,
+              appsByBundleIdentifier[bundleIdentifier] == nil
+        else {
+            return
+        }
+
+        appsByBundleIdentifier[bundleIdentifier] = InstalledApp(
+            id: bundleIdentifier,
+            name: Self.displayName(forAppAt: url, infoDictionary: info),
+            bundleIdentifier: bundleIdentifier,
+            url: url
+        )
+    }
+
+    private func infoDictionary(forAppAt url: URL) -> [String: Any]? {
+        let infoPlistURL = url.appendingPathComponent("Contents/Info.plist")
+        guard let data = try? Data(contentsOf: infoPlistURL),
+              let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any]
+        else {
+            return nil
+        }
+        return plist
+    }
+
+    private static func displayName(forAppAt url: URL, infoDictionary: [String: Any]) -> String {
+        if let localized = try? url.resourceValues(forKeys: [.localizedNameKey]).localizedName,
+           let displayName = normalizedDisplayName(localized) {
             return displayName
         }
 
-        if let localizedDisplayName = localizedInfoPlistDisplayName(for: bundle),
-           let displayName = normalizedDisplayName(localizedDisplayName),
-           !displayName.isEmpty {
-            return displayName
-        }
-
-        let fileDisplayName = FileManager.default.displayName(atPath: url.path)
-        if let displayName = normalizedDisplayName(fileDisplayName), !displayName.isEmpty {
+        if let displayName = normalizedDisplayName(FileManager.default.displayName(atPath: url.path)) {
             return displayName
         }
 
         for key in displayNameKeys {
-            if let localizedName = bundle.object(forInfoDictionaryKey: key) as? String,
-               let displayName = normalizedDisplayName(localizedName),
-               !displayName.isEmpty {
+            if let value = infoDictionary[key] as? String,
+               let displayName = normalizedDisplayName(value) {
                 return displayName
             }
         }
 
         return url.deletingPathExtension().lastPathComponent
-    }
-
-    private static func localizedInfoPlistStringsDisplayName(for bundle: Bundle) -> String? {
-        guard let resourceURL = bundle.resourceURL else {
-            return nil
-        }
-
-        let localizations = Bundle.preferredLocalizations(
-            from: bundle.localizations,
-            forPreferences: Locale.preferredLanguages
-        )
-
-        for localization in localizations {
-            let stringsURL = resourceURL
-                .appendingPathComponent("\(localization).lproj", isDirectory: true)
-                .appendingPathComponent("InfoPlist.strings")
-
-            guard let data = try? Data(contentsOf: stringsURL),
-                  let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
-                  let localizedInfo = plist as? NSDictionary
-            else {
-                continue
-            }
-
-            for key in displayNameKeys {
-                if let name = localizedInfo[key] as? String,
-                   !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    return name
-                }
-            }
-        }
-
-        return nil
-    }
-
-    private static func localizedInfoPlistDisplayName(for bundle: Bundle) -> String? {
-        guard let resourceURL = bundle.resourceURL else {
-            return nil
-        }
-
-        let loctableURL = resourceURL.appendingPathComponent("InfoPlist.loctable")
-        guard let data = try? Data(contentsOf: loctableURL),
-              let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
-              let loctable = plist as? NSDictionary
-        else {
-            return nil
-        }
-
-        let localizations = Bundle.preferredLocalizations(
-            from: bundle.localizations,
-            forPreferences: Locale.preferredLanguages
-        )
-
-        for localization in localizations {
-            guard let localizedInfo = loctable[localization] as? NSDictionary else {
-                continue
-            }
-
-            for key in displayNameKeys {
-                if let name = localizedInfo[key] as? String,
-                   !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    return name
-                }
-            }
-        }
-
-        return nil
     }
 
     private static func normalizedDisplayName(_ name: String) -> String? {

@@ -6,8 +6,7 @@ import SwiftUI
 final class ApplicationCommandPaletteController: NSObject, NSWindowDelegate {
     static let shared = ApplicationCommandPaletteController()
 
-    private var window: ApplicationCommandPaletteWindow?
-    private var hostingController: NSHostingController<AnyView>?
+    private var window: FloatingPanel?
     private var state: ApplicationCommandPaletteState?
     private var menuSession: ApplicationMenuSession?
     private var scanTask: Task<Void, Never>?
@@ -15,17 +14,10 @@ final class ApplicationCommandPaletteController: NSObject, NSWindowDelegate {
     private var activationID: UUID?
     private var targetProcessID: pid_t?
     private var paletteTopEdge: CGFloat?
-    private var localKeyMonitor: Any?
-    private var localMouseMonitor: Any?
-    private var globalMouseMonitor: Any?
-    private var applicationActivationObserver: NSObjectProtocol?
+    private let dismissMonitor = PanelDismissMonitor()
 
     func toggle() {
-        if window?.isVisible == true {
-            close()
-        } else {
-            show()
-        }
+        window?.isVisible == true ? close() : show()
     }
 
     func close() {
@@ -36,7 +28,7 @@ final class ApplicationCommandPaletteController: NSObject, NSWindowDelegate {
         activationID = nil
         targetProcessID = nil
         paletteTopEdge = nil
-        removeMonitors()
+        dismissMonitor.stop()
 
         let session = menuSession
         menuSession = nil
@@ -46,7 +38,6 @@ final class ApplicationCommandPaletteController: NSObject, NSWindowDelegate {
 
         let window = window
         self.window = nil
-        hostingController = nil
         state = nil
         window?.delegate = nil
         window?.orderOut(nil)
@@ -78,7 +69,24 @@ final class ApplicationCommandPaletteController: NSObject, NSWindowDelegate {
         self.state = state
         self.window = window
         targetProcessID = target.processID
-        installMonitors()
+
+        dismissMonitor.start(
+            window: window,
+            onOutsideClick: { [weak self] in self?.close() },
+            onOtherAppActivated: { [weak self] activatedProcessID in
+                guard let self,
+                      self.executionTask == nil,
+                      let targetProcessID = self.targetProcessID,
+                      activatedProcessID != targetProcessID
+                else {
+                    return
+                }
+                self.close()
+            },
+            onKeyDown: { [weak self] event in
+                self?.handleKeyDown(event) ?? false
+            }
+        )
 
         window.orderFrontRegardless()
         window.makeKey()
@@ -131,10 +139,10 @@ final class ApplicationCommandPaletteController: NSObject, NSWindowDelegate {
         window?.resignKey()
         if let targetProcessID,
            let targetApplication = NSRunningApplication(processIdentifier: targetProcessID) {
-            targetApplication.activate(options: [.activateAllWindows])
+            targetApplication.activate()
         }
         executionTask = Task { [weak self] in
-            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(40))
             let succeeded = await session.perform(commandID: commandID)
             guard !Task.isCancelled, self?.activationID == activationID else {
                 return
@@ -145,42 +153,30 @@ final class ApplicationCommandPaletteController: NSObject, NSWindowDelegate {
                 self?.close()
             } else {
                 self?.state?.fail(L10n.string("Command unavailable"))
+                NSApp.activate(ignoringOtherApps: true)
                 self?.window?.orderFrontRegardless()
                 self?.window?.makeKey()
             }
         }
     }
 
-    private func makeWindow(state: ApplicationCommandPaletteState) -> ApplicationCommandPaletteWindow {
+    private func makeWindow(state: ApplicationCommandPaletteState) -> FloatingPanel {
         let view = ApplicationCommandPaletteView(
             state: state,
-            close: { [weak self] in self?.close() },
             execute: { [weak self] commandID in self?.execute(commandID: commandID) },
             resize: { [weak self] height in self?.resizeWindow(to: height) }
         )
-        let controller = NSHostingController(rootView: AnyView(view.appLanguage()))
-        controller.view.frame = NSRect(origin: .zero, size: Self.initialContentSize)
-        controller.view.autoresizingMask = [.width, .height]
-        controller.view.wantsLayer = true
-        controller.view.layer?.backgroundColor = NSColor.clear.cgColor
-
-        let window = ApplicationCommandPaletteWindow(
-            contentRect: NSRect(origin: .zero, size: Self.initialContentSize),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
+        let controller = FloatingPanel.makeTransparentHostingController(
+            rootView: view,
+            size: Self.initialContentSize
         )
-        window.isReleasedWhenClosed = false
+        let window = FloatingPanel(contentRect: NSRect(origin: .zero, size: Self.initialContentSize))
         window.delegate = self
         window.contentViewController = controller
-        window.isOpaque = false
-        window.backgroundColor = .clear
         window.hasShadow = true
         window.level = .floating
         window.hidesOnDeactivate = false
         window.collectionBehavior = [.transient, .canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-
-        hostingController = controller
         return window
     }
 
@@ -195,11 +191,10 @@ final class ApplicationCommandPaletteController: NSObject, NSWindowDelegate {
             ),
             visibleFrame.maxY - Self.screenPadding
         )
+        let minX = visibleFrame.minX + Self.screenPadding
+        let maxX = max(minX, visibleFrame.maxX - size.width - Self.screenPadding)
         let origin = NSPoint(
-            x: min(
-                max(visibleFrame.midX - size.width / 2, visibleFrame.minX + Self.screenPadding),
-                visibleFrame.maxX - size.width - Self.screenPadding
-            ),
+            x: min(max(visibleFrame.midX - size.width / 2, minX), maxX),
             y: top - size.height
         )
         window.setFrame(NSRect(origin: origin, size: size), display: false)
@@ -223,81 +218,14 @@ final class ApplicationCommandPaletteController: NSObject, NSWindowDelegate {
         window.setFrame(frame, display: true)
     }
 
-    private func installMonitors() {
-        let paletteWindowNumber = window?.windowNumber
-        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard event.windowNumber == paletteWindowNumber,
-                  let command = ApplicationCommandPaletteKeyCommand(keyCode: event.keyCode)
-            else {
-                return event
-            }
-
-            Task { @MainActor [weak self] in
-                self?.handle(command)
-            }
-            return nil
+    private func handleKeyDown(_ event: NSEvent) -> Bool {
+        let disallowedModifiers = event.modifierFlags.intersection([.command, .option, .control])
+        guard disallowedModifiers.isEmpty,
+              let command = ApplicationCommandPaletteKeyCommand(keyCode: event.keyCode)
+        else {
+            return false
         }
 
-        localMouseMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        ) { [weak self] event in
-            Task { @MainActor [weak self] in
-                guard let self, !self.contains(event) else {
-                    return
-                }
-                self.close()
-            }
-            return event
-        }
-
-        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(
-            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.close()
-            }
-        }
-
-        applicationActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] notification in
-            let activatedProcessID = (notification.userInfo?[NSWorkspace.applicationUserInfoKey]
-                as? NSRunningApplication)?.processIdentifier
-            Task { @MainActor [weak self] in
-                guard let self,
-                      let targetProcessID = self.targetProcessID,
-                      let activatedProcessID,
-                      activatedProcessID != targetProcessID
-                else {
-                    return
-                }
-                self.close()
-            }
-        }
-    }
-
-    private func removeMonitors() {
-        if let localKeyMonitor {
-            NSEvent.removeMonitor(localKeyMonitor)
-            self.localKeyMonitor = nil
-        }
-        if let localMouseMonitor {
-            NSEvent.removeMonitor(localMouseMonitor)
-            self.localMouseMonitor = nil
-        }
-        if let globalMouseMonitor {
-            NSEvent.removeMonitor(globalMouseMonitor)
-            self.globalMouseMonitor = nil
-        }
-        if let applicationActivationObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(applicationActivationObserver)
-            self.applicationActivationObserver = nil
-        }
-    }
-
-    private func handle(_ command: ApplicationCommandPaletteKeyCommand) {
         switch command {
         case .execute:
             if let selectedID = state?.selectedID {
@@ -308,16 +236,7 @@ final class ApplicationCommandPaletteController: NSObject, NSWindowDelegate {
         case .close:
             close()
         }
-    }
-
-    private func contains(_ event: NSEvent) -> Bool {
-        guard let window else {
-            return false
-        }
-        let point = event.window.map {
-            $0.convertPoint(toScreen: event.locationInWindow)
-        } ?? NSEvent.mouseLocation
-        return window.frame.contains(point)
+        return true
     }
 
     private func captureTarget() -> ApplicationCommandTarget? {
@@ -338,126 +257,18 @@ final class ApplicationCommandPaletteController: NSObject, NSWindowDelegate {
         }
 
         let processID = application.processIdentifier
+        let targetScreen = AccessibilityService.focusedWindowFrame(for: processID)
+            .flatMap { DisplayGeometry.screenContaining(quartzRect: $0) }
+            ?? AccessibilityService.topmostWindowBounds(for: processID)
+            .flatMap { DisplayGeometry.screenContaining(quartzRect: $0) }
+            ?? NSScreen.main
+
         return ApplicationCommandTarget(
             processID: processID,
             applicationName: application.localizedName ?? L10n.string("Application"),
             applicationIcon: application.icon ?? NSImage(),
-            screen: targetScreen(processID: processID)
+            screen: targetScreen
         )
-    }
-
-    private func targetScreen(processID: pid_t) -> NSScreen? {
-        let application = AXUIElementCreateApplication(processID)
-        if let window = elementAttribute(application, kAXFocusedWindowAttribute),
-           let frame = frame(of: window),
-           let screen = screen(containing: frame) {
-            return screen
-        }
-
-        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-        if let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] {
-            for window in windows {
-                guard let ownerPID = window[kCGWindowOwnerPID as String] as? pid_t,
-                      ownerPID == processID,
-                      let layer = window[kCGWindowLayer as String] as? Int,
-                      layer == 0,
-                      let bounds = window[kCGWindowBounds as String] as? [String: CGFloat],
-                      let frame = rect(from: bounds),
-                      let screen = screen(containing: frame)
-                else {
-                    continue
-                }
-                return screen
-            }
-        }
-
-        return NSScreen.main
-    }
-
-    private func screen(containing frame: CGRect) -> NSScreen? {
-        guard let screen = NSScreen.screens.max(by: { lhs, rhs in
-            intersectionArea(frame, displayBounds(for: lhs))
-                < intersectionArea(frame, displayBounds(for: rhs))
-        }), intersectionArea(frame, displayBounds(for: screen)) > 0 else {
-            return nil
-        }
-        return screen
-    }
-
-    private func displayBounds(for screen: NSScreen) -> CGRect {
-        let key = NSDeviceDescriptionKey("NSScreenNumber")
-        guard let number = screen.deviceDescription[key] as? NSNumber else {
-            return .null
-        }
-        return CGDisplayBounds(CGDirectDisplayID(number.uint32Value))
-    }
-
-    private func intersectionArea(_ lhs: CGRect, _ rhs: CGRect) -> CGFloat {
-        let intersection = lhs.intersection(rhs)
-        return intersection.isNull ? 0 : intersection.width * intersection.height
-    }
-
-    private func rect(from bounds: [String: CGFloat]) -> CGRect? {
-        guard let x = bounds["X"],
-              let y = bounds["Y"],
-              let width = bounds["Width"],
-              let height = bounds["Height"]
-        else {
-            return nil
-        }
-        return CGRect(x: x, y: y, width: width, height: height)
-    }
-
-    private func frame(of element: AXUIElement) -> CGRect? {
-        guard let position = pointAttribute(element, kAXPositionAttribute),
-              let size = sizeAttribute(element, kAXSizeAttribute)
-        else {
-            return nil
-        }
-        return CGRect(origin: position, size: size)
-    }
-
-    private func attributeValue(_ element: AXUIElement, _ attribute: String) -> AnyObject? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else {
-            return nil
-        }
-        return value as AnyObject?
-    }
-
-    private func elementAttribute(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
-        guard let value = attributeValue(element, attribute),
-              CFGetTypeID(value) == AXUIElementGetTypeID()
-        else {
-            return nil
-        }
-        return (value as! AXUIElement)
-    }
-
-    private func pointAttribute(_ element: AXUIElement, _ attribute: String) -> CGPoint? {
-        guard let value = attributeValue(element, attribute),
-              CFGetTypeID(value) == AXValueGetTypeID()
-        else {
-            return nil
-        }
-        var point = CGPoint.zero
-        guard AXValueGetValue(value as! AXValue, .cgPoint, &point) else {
-            return nil
-        }
-        return point
-    }
-
-    private func sizeAttribute(_ element: AXUIElement, _ attribute: String) -> CGSize? {
-        guard let value = attributeValue(element, attribute),
-              CFGetTypeID(value) == AXValueGetTypeID()
-        else {
-            return nil
-        }
-        var size = CGSize.zero
-        guard AXValueGetValue(value as! AXValue, .cgSize, &size) else {
-            return nil
-        }
-        return size
     }
 
     private static let initialContentSize = NSSize(
@@ -575,7 +386,7 @@ private final class ApplicationCommandPaletteState: ObservableObject {
     }
 
     private func refreshResults() {
-        results = ApplicationMenuSearch.results(for: query, in: commands)
+        results = ApplicationMenuSearch.results(for: query, in: commands, limit: 80)
         if !results.contains(where: { $0.id == selectedID }) {
             selectedID = results.first?.id
         }
@@ -584,7 +395,6 @@ private final class ApplicationCommandPaletteState: ObservableObject {
 
 private struct ApplicationCommandPaletteView: View {
     @ObservedObject var state: ApplicationCommandPaletteState
-    let close: () -> Void
     let execute: (UUID) -> Void
     let resize: (CGFloat) -> Void
     @FocusState private var searchFocused: Bool
@@ -593,22 +403,23 @@ private struct ApplicationCommandPaletteView: View {
         VStack(spacing: 0) {
             searchField
             if hasQuery {
-                Divider()
+                Rectangle()
+                    .fill(Color.primary.opacity(0.10))
+                    .frame(height: 1)
                     .padding(.horizontal, 18)
-                    .opacity(0.2)
                 resultArea
             }
         }
         .frame(width: ApplicationCommandPaletteMetrics.width, height: contentHeight, alignment: .top)
         .background {
             paletteShape
-                .fill(.ultraThinMaterial)
+                .fill(.regularMaterial)
                 .overlay {
-                    paletteShape.fill(Color.white.opacity(0.52))
+                    paletteShape.fill(Color(nsColor: .windowBackgroundColor).opacity(0.42))
                 }
         }
         .overlay {
-            paletteShape.strokeBorder(Color.white.opacity(0.68), lineWidth: 1)
+            paletteShape.strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
         }
         .clipShape(paletteShape)
         .onAppear {
@@ -667,9 +478,7 @@ private struct ApplicationCommandPaletteView: View {
                         }
                     }
                     .onChange(of: state.selectedID) { _, selectedID in
-                        guard let selectedID else {
-                            return
-                        }
+                        guard let selectedID else { return }
                         withAnimation(.easeOut(duration: 0.12)) {
                             proxy.scrollTo(selectedID, anchor: .center)
                         }
@@ -683,7 +492,7 @@ private struct ApplicationCommandPaletteView: View {
 
     private func commandRow(_ command: ApplicationMenuCommand) -> some View {
         let isSelected = command.id == state.selectedID
-        let selectionShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let selectionShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
 
         return Button {
             state.select(command.id)
@@ -796,7 +605,7 @@ private struct ApplicationCommandPaletteView: View {
 
     private var paletteShape: RoundedRectangle {
         RoundedRectangle(
-            cornerRadius: ApplicationCommandPaletteMetrics.searchHeight / 2,
+            cornerRadius: 8,
             style: .continuous
         )
     }
@@ -807,9 +616,4 @@ private struct ApplicationCommandTarget {
     let applicationName: String
     let applicationIcon: NSImage
     let screen: NSScreen?
-}
-
-private final class ApplicationCommandPaletteWindow: NSPanel {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
 }

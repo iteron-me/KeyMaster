@@ -35,11 +35,13 @@ struct FileKeyRuleStore: KeyRuleStore {
             .deletingLastPathComponent()
             .appendingPathComponent(Self.actionHistoryFileName)
 
-        Self.migrateLegacyFilesIfNeeded(
-            rulesFileURL: fileURL,
-            historyFileURL: historyFileURL,
-            fileManager: fileManager
-        )
+        if fileURL.standardizedFileURL == Self.defaultFileURL().standardizedFileURL {
+            Self.migrateLegacyFilesIfNeeded(
+                rulesFileURL: fileURL,
+                historyFileURL: historyFileURL,
+                fileManager: fileManager
+            )
+        }
 
         self.fileURL = fileURL
         self.historyFileURL = historyFileURL
@@ -56,56 +58,47 @@ struct FileKeyRuleStore: KeyRuleStore {
     }
 
     func loadRules() throws -> [KeyRule] {
-        guard fileManager.fileExists(atPath: fileURL.path) else {
-            return []
-        }
-
-        let data = try Data(contentsOf: fileURL)
-        return try decoder.decode([KeyRule].self, from: data)
+        try load(from: fileURL, defaultValue: [])
     }
 
     func saveRules(_ rules: [KeyRule]) throws {
-        let directoryURL = fileURL.deletingLastPathComponent()
-        try fileManager.createDirectory(
-            at: directoryURL,
-            withIntermediateDirectories: true
-        )
-
-        let data = try encoder.encode(rules)
-        try data.write(to: fileURL, options: [.atomic])
+        try save(rules, to: fileURL)
     }
 
     func loadActionHistory() throws -> KeyActionHistory {
-        guard fileManager.fileExists(atPath: historyFileURL.path) else {
-            return KeyActionHistory()
-        }
-
-        let data = try Data(contentsOf: historyFileURL)
-        return try decoder.decode(KeyActionHistory.self, from: data)
+        try load(from: historyFileURL, defaultValue: KeyActionHistory())
     }
 
     func saveActionHistory(_ history: KeyActionHistory) throws {
-        let directoryURL = historyFileURL.deletingLastPathComponent()
-        try fileManager.createDirectory(
-            at: directoryURL,
-            withIntermediateDirectories: true
-        )
+        try save(history, to: historyFileURL)
+    }
 
-        let data = try encoder.encode(history)
-        try data.write(to: historyFileURL, options: [.atomic])
+    private func load<T: Decodable>(from url: URL, defaultValue: T) throws -> T {
+        guard fileManager.fileExists(atPath: url.path) else {
+            return defaultValue
+        }
+        let data = try Data(contentsOf: url)
+        return try decoder.decode(T.self, from: data)
+    }
+
+    private func save<T: Encodable>(_ value: T, to url: URL) throws {
+        let directoryURL = url.deletingLastPathComponent()
+        if !fileManager.fileExists(atPath: directoryURL.path) {
+            try fileManager.createDirectory(
+                at: directoryURL,
+                withIntermediateDirectories: true
+            )
+        }
+        let data = try encoder.encode(value)
+        try data.write(to: url, options: [.atomic])
     }
 
     private static func defaultFileURL() -> URL {
-        applicationSupportDirectory()
-            .appendingPathComponent(applicationSupportName, isDirectory: true)
-            .appendingPathComponent(rulesFileName)
+        AppSupportStorage.fileURL(named: rulesFileName)
     }
 
     private static func applicationSupportDirectory() -> URL {
-        FileManager.default
-            .urls(for: .applicationSupportDirectory, in: .userDomainMask)
-            .first ?? FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support", isDirectory: true)
+        AppSupportStorage.baseDirectoryURL().deletingLastPathComponent()
     }
 
     private static func migrateLegacyFilesIfNeeded(

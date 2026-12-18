@@ -8,7 +8,23 @@ struct ScreenshotSelectionView: View {
     let pin: (CGRect, [ScreenshotAnnotation]) -> Void
     let cancel: () -> Void
 
+    @State private var pixelSampler: ScreenshotPixelSampler
     @State private var dragStart: CGPoint?
+
+    init(
+        screenImage: CGImage?,
+        activate: @escaping () -> Void,
+        copy: @escaping (CGRect, [ScreenshotAnnotation]) -> Void,
+        pin: @escaping (CGRect, [ScreenshotAnnotation]) -> Void,
+        cancel: @escaping () -> Void
+    ) {
+        self.screenImage = screenImage
+        self.activate = activate
+        self.copy = copy
+        self.pin = pin
+        self.cancel = cancel
+        _pixelSampler = State(initialValue: ScreenshotPixelSampler(image: screenImage))
+    }
     @State private var dragCurrent: CGPoint?
     @State private var lockedSelectionRect: CGRect?
     @State private var resizingSelection: SelectionResizeHandle?
@@ -52,6 +68,7 @@ struct ScreenshotSelectionView: View {
 
                     CursorInspector(
                         screenImage: screenImage,
+                        pixelSampler: pixelSampler,
                         location: mouseLocation,
                         canvasSize: proxy.size,
                         copiedColorHex: copiedColorHex
@@ -73,7 +90,7 @@ struct ScreenshotSelectionView: View {
                     copy: {
                         if let lockedSelectionRect {
                             ScreenshotCursorKind.arrow.apply()
-                            copy(displayRect(fromLocalRect: lockedSelectionRect), annotationsIncludingPendingText())
+                            copy(lockedSelectionRect, annotationsIncludingPendingText())
                             return true
                         }
                         return false
@@ -81,7 +98,7 @@ struct ScreenshotSelectionView: View {
                     pin: {
                         if let lockedSelectionRect {
                             ScreenshotCursorKind.arrow.apply()
-                            pin(displayRect(fromLocalRect: lockedSelectionRect), annotationsIncludingPendingText())
+                            pin(lockedSelectionRect, annotationsIncludingPendingText())
                             return true
                         }
                         return false
@@ -264,7 +281,7 @@ struct ScreenshotSelectionView: View {
 
             Button {
                 ScreenshotCursorKind.arrow.apply()
-                pin(displayRect(fromLocalRect: rect), annotationsIncludingPendingText())
+                pin(rect, annotationsIncludingPendingText())
             } label: {
                 Label(L10n.string("Pin"), systemImage: "pin")
                     .labelStyle(.iconOnly)
@@ -279,7 +296,7 @@ struct ScreenshotSelectionView: View {
 
             Button {
                 ScreenshotCursorKind.arrow.apply()
-                copy(displayRect(fromLocalRect: rect), annotationsIncludingPendingText())
+                copy(rect, annotationsIncludingPendingText())
             } label: {
                 Label(L10n.string("Copy"), systemImage: "doc.on.doc")
                     .labelStyle(.iconOnly)
@@ -704,7 +721,7 @@ struct ScreenshotSelectionView: View {
             return false
         }
 
-        guard let color = screenImage.pixelColor(at: imagePoint(from: mouseLocation, canvasSize: size, in: screenImage)) else {
+        guard let color = pixelSampler.pixelColor(at: imagePoint(from: mouseLocation, canvasSize: size, in: screenImage)) else {
             return false
         }
 
@@ -945,15 +962,6 @@ struct ScreenshotSelectionView: View {
         return CGPoint(x: x, y: y)
     }
 
-    private func displayRect(fromLocalRect rect: CGRect) -> CGRect {
-        CGRect(
-            x: rect.minX,
-            y: rect.minY,
-            width: rect.width,
-            height: rect.height
-        )
-    }
-
     private static let annotationTextSize: CGFloat = 18
     private static let textFieldSize = CGSize(width: 180, height: 34)
     private static let minimumSelectionLength: CGFloat = 4
@@ -1115,7 +1123,7 @@ private enum ScreenshotCursorKind: Equatable {
     }
 }
 
-private struct CrosshairCursor: View {
+struct CrosshairCursor: View {
     let location: CGPoint
 
     var body: some View {
@@ -1138,234 +1146,6 @@ private struct CrosshairCursor: View {
         }
         .shadow(color: .black.opacity(0.42), radius: 2, y: 1)
         .position(location)
-    }
-}
-
-private struct CursorInspector: View {
-    let screenImage: CGImage?
-    let location: CGPoint
-    let canvasSize: CGSize
-    let copiedColorHex: String?
-
-    var body: some View {
-        VStack(spacing: 6) {
-            magnifiedPreview
-                .frame(width: Self.previewSize, height: Self.previewSize)
-                .clipShape(RoundedRectangle(cornerRadius: 5))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 5)
-                        .stroke(.white.opacity(0.72), lineWidth: 1)
-                )
-                .overlay(
-                    CrosshairCursor(location: CGPoint(x: Self.previewSize / 2, y: Self.previewSize / 2))
-                        .scaleEffect(0.52)
-                )
-
-            Text(pixelColor?.hexString ?? "#------")
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity)
-
-            Text(statusText)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(statusColor)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity)
-        }
-        .padding(6)
-        .frame(width: Self.containerSize.width, height: Self.containerSize.height)
-        .background(.black.opacity(0.74), in: RoundedRectangle(cornerRadius: 7))
-        .overlay(
-            RoundedRectangle(cornerRadius: 7)
-                .stroke(.white.opacity(0.18), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.36), radius: 10, y: 4)
-        .position(position)
-    }
-
-    @ViewBuilder
-    private var magnifiedPreview: some View {
-        if let screenImage, let croppedImage = screenImage.cropping(to: previewSourceRect(in: screenImage)) {
-            Image(decorative: croppedImage, scale: 1)
-                .resizable()
-                .interpolation(.none)
-                .antialiased(false)
-                .aspectRatio(contentMode: .fill)
-                .frame(width: Self.previewSize, height: Self.previewSize)
-                .clipped()
-        } else {
-            Color.black.opacity(0.68)
-                .overlay(
-                    Image(systemName: "eye.slash")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.7))
-                )
-        }
-    }
-
-    private var pixelColor: ScreenshotPixelColor? {
-        guard let screenImage else {
-            return nil
-        }
-
-        return screenImage.pixelColor(at: imagePoint(in: screenImage))
-    }
-
-    private var statusText: String {
-        if copiedColorHex == pixelColor?.hexString {
-            return L10n.string("Copied")
-        }
-
-        return L10n.string("Press C to copy")
-    }
-
-    private var statusColor: Color {
-        copiedColorHex == pixelColor?.hexString ? Color(nsColor: .systemGreen) : .white.opacity(0.68)
-    }
-
-    private var position: CGPoint {
-        let preferred = CGPoint(
-            x: location.x + Self.cursorOffset.width + Self.containerSize.width / 2,
-            y: location.y + Self.cursorOffset.height + Self.containerSize.height / 2
-        )
-        var x = preferred.x
-        var y = preferred.y
-
-        if x + Self.containerSize.width / 2 > canvasSize.width - Self.edgePadding {
-            x = location.x - Self.cursorOffset.width - Self.containerSize.width / 2
-        }
-        if y + Self.containerSize.height / 2 > canvasSize.height - Self.edgePadding {
-            y = location.y - Self.cursorOffset.height - Self.containerSize.height / 2
-        }
-
-        return CGPoint(
-            x: min(max(x, Self.containerSize.width / 2 + Self.edgePadding), canvasSize.width - Self.containerSize.width / 2 - Self.edgePadding),
-            y: min(max(y, Self.containerSize.height / 2 + Self.edgePadding), canvasSize.height - Self.containerSize.height / 2 - Self.edgePadding)
-        )
-    }
-
-    private func previewSourceRect(in image: CGImage) -> CGRect {
-        let center = imagePoint(in: image)
-        let sourceSize = Self.previewSize / Self.previewScale
-        let maxX = max(CGFloat(image.width) - sourceSize, 0)
-        let maxY = max(CGFloat(image.height) - sourceSize, 0)
-
-        return CGRect(
-            x: min(max(center.x - sourceSize / 2, 0), maxX),
-            y: min(max(center.y - sourceSize / 2, 0), maxY),
-            width: sourceSize,
-            height: sourceSize
-        ).integral
-    }
-
-    private func imagePoint(in image: CGImage) -> CGPoint {
-        CGPoint(
-            x: min(max(location.x / max(canvasSize.width, 1) * CGFloat(image.width), 0), CGFloat(image.width - 1)),
-            y: min(max(location.y / max(canvasSize.height, 1) * CGFloat(image.height), 0), CGFloat(image.height - 1))
-        )
-    }
-
-    private static let previewSize: CGFloat = 78
-    private static let previewScale: CGFloat = 6
-    private static let containerSize = CGSize(width: 92, height: 128)
-    private static let cursorOffset = CGSize(width: 18, height: 20)
-    private static let edgePadding: CGFloat = 10
-}
-
-private struct ScreenshotPixelColor {
-    var red: UInt8
-    var green: UInt8
-    var blue: UInt8
-
-    var hexString: String {
-        String(format: "#%02X%02X%02X", red, green, blue)
-    }
-}
-
-private extension CGImage {
-    func pixelColor(at point: CGPoint) -> ScreenshotPixelColor? {
-        let x = min(max(Int(point.x.rounded(.down)), 0), width - 1)
-        let y = min(max(Int(point.y.rounded(.down)), 0), height - 1)
-
-        guard
-            let dataProvider,
-            let data = dataProvider.data,
-            let pointer = CFDataGetBytePtr(data)
-        else {
-            return sampledPixelColor(atX: x, y: y)
-        }
-
-        let bytesPerPixel = max(bitsPerPixel / 8, 1)
-        let offset = y * bytesPerRow + x * bytesPerPixel
-        guard offset + min(bytesPerPixel, 4) <= CFDataGetLength(data) else {
-            return sampledPixelColor(atX: x, y: y)
-        }
-
-        switch (bitmapInfo.pixelFormat, bytesPerPixel) {
-        case (.rgba, 4...):
-            return ScreenshotPixelColor(red: pointer[offset], green: pointer[offset + 1], blue: pointer[offset + 2])
-        case (.bgra, 4...):
-            return ScreenshotPixelColor(red: pointer[offset + 2], green: pointer[offset + 1], blue: pointer[offset])
-        case (.argb, 4...):
-            return ScreenshotPixelColor(red: pointer[offset + 1], green: pointer[offset + 2], blue: pointer[offset + 3])
-        case (.abgr, 4...):
-            return ScreenshotPixelColor(red: pointer[offset + 3], green: pointer[offset + 2], blue: pointer[offset + 1])
-        case (_, 3):
-            return ScreenshotPixelColor(red: pointer[offset], green: pointer[offset + 1], blue: pointer[offset + 2])
-        default:
-            return sampledPixelColor(atX: x, y: y)
-        }
-    }
-
-    private func sampledPixelColor(atX x: Int, y: Int) -> ScreenshotPixelColor? {
-        var pixel = [UInt8](repeating: 0, count: 4)
-        guard
-            let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
-            let context = CGContext(
-                data: &pixel,
-                width: 1,
-                height: 1,
-                bitsPerComponent: 8,
-                bytesPerRow: 4,
-                space: colorSpace,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            )
-        else {
-            return nil
-        }
-
-        context.translateBy(x: CGFloat(-x), y: CGFloat(y - height + 1))
-        context.draw(self, in: CGRect(x: 0, y: 0, width: width, height: height))
-        return ScreenshotPixelColor(red: pixel[0], green: pixel[1], blue: pixel[2])
-    }
-}
-
-private enum ScreenshotPixelFormat {
-    case rgba
-    case bgra
-    case argb
-    case abgr
-    case unknown
-}
-
-private extension CGBitmapInfo {
-    var pixelFormat: ScreenshotPixelFormat {
-        let alphaInfo = CGImageAlphaInfo(rawValue: rawValue & CGBitmapInfo.alphaInfoMask.rawValue)
-        let byteOrder = intersection(.byteOrderMask)
-
-        switch (byteOrder, alphaInfo) {
-        case (.byteOrder32Little, .premultipliedFirst), (.byteOrder32Little, .first), (.byteOrder32Little, .noneSkipFirst):
-            return .bgra
-        case (.byteOrder32Little, .premultipliedLast), (.byteOrder32Little, .last), (.byteOrder32Little, .noneSkipLast):
-            return .abgr
-        case (.byteOrder32Big, .premultipliedFirst), (.byteOrder32Big, .first), (.byteOrder32Big, .noneSkipFirst):
-            return .argb
-        case (.byteOrder32Big, .premultipliedLast), (.byteOrder32Big, .last), (.byteOrder32Big, .noneSkipLast):
-            return .rgba
-        default:
-            return .unknown
-        }
     }
 }
 
@@ -1447,7 +1227,7 @@ private struct CursorVisibilityView: NSViewRepresentable {
 }
 
 private final class CursorVisibilityNSView: NSView {
-    private var isCursorHidden = false
+    private nonisolated(unsafe) var isCursorHidden = false
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -1476,7 +1256,9 @@ private final class CursorVisibilityNSView: NSView {
 
     deinit {
         if isCursorHidden {
-            NSCursor.unhide()
+            Task { @MainActor in
+                NSCursor.unhide()
+            }
         }
     }
 }
@@ -1615,7 +1397,10 @@ private final class ShortcutHandlingNSView: NSView {
         }
 
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            self?.handlers?.handle(event) == true ? nil : event
+            guard let self, let window = self.window, event.window === window else {
+                return event
+            }
+            return self.handlers?.handle(event) == true ? nil : event
         }
     }
 

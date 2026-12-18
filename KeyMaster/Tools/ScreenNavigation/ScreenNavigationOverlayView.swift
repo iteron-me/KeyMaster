@@ -2,7 +2,8 @@ import SwiftUI
 
 struct ScreenNavigationOverlayView: View {
     @ObservedObject var state: ScreenNavigationOverlayState
-    let screenFrame: CGRect
+    /// Display bounds in Quartz top-left global coordinates (matching AXUIElement frames).
+    let displayBounds: CGRect
 
     var body: some View {
         ZStack {
@@ -10,12 +11,8 @@ struct ScreenNavigationOverlayView: View {
                 .ignoresSafeArea()
 
             ForEach(visibleTargets) { target in
-                HintBadge(
-                    hint: target.hint,
-                    isMatched: isMatched(target)
-                )
-                .position(anchorPoint(for: target.frame, in: screenFrame))
-                .help(target.label)
+                HintBadge(hint: target.hint)
+                    .position(anchorPoint(for: target.frame, in: displayBounds))
             }
 
             if let message = state.message {
@@ -25,15 +22,15 @@ struct ScreenNavigationOverlayView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
                     .background(.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .position(x: screenFrame.width / 2, y: screenFrame.height / 2)
+                    .position(x: displayBounds.width / 2, y: displayBounds.height / 2)
             }
         }
-        .frame(width: screenFrame.width, height: screenFrame.height)
+        .frame(width: displayBounds.width, height: displayBounds.height)
     }
 
     private var visibleTargets: [ScreenNavigationHintTarget] {
         state.targets.filter { target in
-            guard intersects(target.frame, screenFrame) else {
+            guard !target.frame.intersection(displayBounds).isNull else {
                 return false
             }
 
@@ -45,22 +42,14 @@ struct ScreenNavigationOverlayView: View {
         }
     }
 
-    private func isMatched(_ target: ScreenNavigationHintTarget) -> Bool {
-        state.inputPrefix.isEmpty || target.hint.hasPrefix(state.inputPrefix)
-    }
-
-    private func anchorPoint(for frame: CGRect, in screenFrame: CGRect) -> CGPoint {
-        let x = frame.minX - screenFrame.minX + Self.badgeOffset.width
-        let y = frame.minY - screenFrame.minY + Self.badgeOffset.height
+    private func anchorPoint(for frame: CGRect, in displayBounds: CGRect) -> CGPoint {
+        let x = frame.minX - displayBounds.minX + Self.badgeOffset.width
+        let y = frame.minY - displayBounds.minY + Self.badgeOffset.height
 
         return CGPoint(
-            x: min(max(x, Self.edgePadding.width), screenFrame.width - Self.edgePadding.width),
-            y: min(max(y, Self.edgePadding.height), screenFrame.height - Self.edgePadding.height)
+            x: min(max(x, Self.edgePadding.width), displayBounds.width - Self.edgePadding.width),
+            y: min(max(y, Self.edgePadding.height), displayBounds.height - Self.edgePadding.height)
         )
-    }
-
-    private func intersects(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
-        !lhs.intersection(rhs).isNull
     }
 
     private static let edgePadding = CGSize(width: 12, height: 9)
@@ -69,21 +58,20 @@ struct ScreenNavigationOverlayView: View {
 
 private struct HintBadge: View {
     let hint: String
-    let isMatched: Bool
 
     var body: some View {
         Text(hint)
             .font(.system(size: 9, weight: .bold, design: .monospaced))
-            .foregroundStyle(isMatched ? .black.opacity(0.86) : .white.opacity(0.66))
+            .foregroundStyle(.black.opacity(0.86))
             .padding(.horizontal, 4)
             .frame(height: 14)
             .background(
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(isMatched ? Color.yellow.opacity(0.62) : Color.black.opacity(0.32))
+                    .fill(Color.yellow.opacity(0.72))
             )
             .overlay {
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .strokeBorder(.white.opacity(0.18), lineWidth: 1)
+                    .strokeBorder(.white.opacity(0.24), lineWidth: 1)
             }
             .shadow(color: .black.opacity(0.18), radius: 3, x: 0, y: 1)
     }

@@ -2,7 +2,7 @@ import ApplicationServices
 import CoreGraphics
 import Foundation
 
-struct ScreenNavigationElement: Identifiable {
+struct ScreenNavigationElement: Identifiable, @unchecked Sendable {
     let id: UUID
     var hint: String
     let role: String
@@ -33,14 +33,14 @@ struct ScreenNavigationElement: Identifiable {
     }
 }
 
-struct ScreenNavigationHintTarget: Identifiable, Equatable {
+struct ScreenNavigationHintTarget: Identifiable, Equatable, Sendable {
     let id: UUID
     let hint: String
     let frame: CGRect
     let label: String
 }
 
-enum ScreenNavigationScanResult {
+enum ScreenNavigationScanResult: Sendable {
     case success(processID: pid_t, elements: [ScreenNavigationElement])
     case permissionRequired
     case noFrontmostApplication

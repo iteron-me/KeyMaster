@@ -1,6 +1,6 @@
 import Foundation
 
-struct KeyRule: Identifiable, Codable, Equatable {
+struct KeyRule: Identifiable, Codable, Equatable, Sendable {
     var id = UUID()
     var name: String
     var trigger: KeyTrigger
@@ -10,10 +10,14 @@ struct KeyRule: Identifiable, Codable, Equatable {
     var updatedAt = Date()
 }
 
-struct KeyTrigger: Codable, Equatable, Hashable {
+struct KeyTrigger: Codable, Equatable, Hashable, Sendable {
     var modifiers: Set<ModifierKey>
     var keyCode: Int
     var keyDisplayName: String
+
+    var shortcutKey: ShortcutKey {
+        ShortcutKey(modifiers: modifiers, keyCode: keyCode)
+    }
 
     init(
         modifiers: Set<ModifierKey>,
@@ -64,7 +68,7 @@ struct KeyTrigger: Codable, Equatable, Hashable {
     }
 }
 
-struct KeyStroke: Codable, Equatable, Hashable {
+struct KeyStroke: Codable, Equatable, Hashable, Sendable {
     var modifiers: Set<ModifierKey>
     var keyCode: Int
     var keyDisplayName: String
@@ -111,7 +115,7 @@ struct KeyStroke: Codable, Equatable, Hashable {
     }
 }
 
-enum ModifierKey: String, CaseIterable, Codable, Identifiable {
+enum ModifierKey: String, CaseIterable, Codable, Identifiable, Sendable {
     case control
     case option
     case command
@@ -125,15 +129,6 @@ enum ModifierKey: String, CaseIterable, Codable, Identifiable {
         case .option: "Option"
         case .command: "Command"
         case .shift: "Shift"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .control: "control"
-        case .option: "option"
-        case .command: "command"
-        case .shift: "shift"
         }
     }
 
@@ -171,7 +166,41 @@ enum ModifierKey: String, CaseIterable, Codable, Identifiable {
     }
 }
 
-enum KeyAction: Codable, Equatable {
+struct ModifierMask: OptionSet, Hashable, Sendable {
+    let rawValue: UInt8
+
+    static let control = ModifierMask(rawValue: 1 << 0)
+    static let option = ModifierMask(rawValue: 1 << 1)
+    static let shift = ModifierMask(rawValue: 1 << 2)
+    static let command = ModifierMask(rawValue: 1 << 3)
+
+    init(rawValue: UInt8) {
+        self.rawValue = rawValue
+    }
+
+    init(modifiers: Set<ModifierKey>) {
+        var mask: ModifierMask = []
+        if modifiers.contains(.control) { mask.insert(.control) }
+        if modifiers.contains(.option) { mask.insert(.option) }
+        if modifiers.contains(.shift) { mask.insert(.shift) }
+        if modifiers.contains(.command) { mask.insert(.command) }
+        self = mask
+    }
+}
+
+struct ShortcutKey: Hashable, Sendable {
+    let rawValue: UInt32
+
+    init(modifierMask: ModifierMask, keyCode: Int) {
+        self.rawValue = (UInt32(modifierMask.rawValue) << 16) | UInt32(keyCode & 0xFFFF)
+    }
+
+    init(modifiers: Set<ModifierKey>, keyCode: Int) {
+        self.init(modifierMask: ModifierMask(modifiers: modifiers), keyCode: keyCode)
+    }
+}
+
+enum KeyAction: Codable, Equatable, Sendable {
     case openApp(bundleIdentifier: String, displayName: String)
     case openURL(name: String, url: String)
     case runCommand(name: String, command: String)
@@ -223,7 +252,7 @@ enum KeyAction: Codable, Equatable {
     }
 }
 
-enum ActionKind: String, CaseIterable, Codable, Identifiable {
+enum ActionKind: String, CaseIterable, Codable, Identifiable, Sendable {
     case app
     case url
     case command
@@ -248,18 +277,9 @@ enum ActionKind: String, CaseIterable, Codable, Identifiable {
         case .mapping: "keyboard"
         }
     }
-
-    var tintName: String {
-        switch self {
-        case .app: "blue"
-        case .url: "green"
-        case .command: "orange"
-        case .mapping: "purple"
-        }
-    }
 }
 
-struct KeyActionHistory: Codable, Equatable {
+struct KeyActionHistory: Codable, Equatable, Sendable {
     var webItems: [WebActionHistoryItem] = []
     var commandItems: [CommandActionHistoryItem] = []
 
@@ -270,20 +290,60 @@ struct KeyActionHistory: Codable, Equatable {
         case .openApp, .runTool, .sendKeyStroke, .lockScreen:
             break
         case .openURL(let name, let url):
+            let trimmedURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedURL.isEmpty else { break }
+            let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
             let item = WebActionHistoryItem(
-                name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-                url: url.trimmingCharacters(in: .whitespacesAndNewlines)
+                name: trimmedName.isEmpty ? trimmedURL : trimmedName,
+                url: trimmedURL
             )
             upsert(item, in: &webItems)
         case .runCommand(let name, let command):
+            let trimmedCommand = command.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedCommand.isEmpty else { break }
+            let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
             let item = CommandActionHistoryItem(
-                name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-                command: command.trimmingCharacters(in: .whitespacesAndNewlines)
+                name: trimmedName.isEmpty ? trimmedCommand : trimmedName,
+                command: trimmedCommand
             )
             upsert(item, in: &commandItems)
         }
 
         return self != previous
+    }
+
+    /// Appends missing rule actions to the end without scrambling existing recency order.
+    mutating func ensureRecorded(_ action: KeyAction) -> Bool {
+        switch action {
+        case .openApp, .runTool, .sendKeyStroke, .lockScreen:
+            return false
+        case .openURL(let name, let url):
+            let trimmedURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedURL.isEmpty else { return false }
+            let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let item = WebActionHistoryItem(
+                name: trimmedName.isEmpty ? trimmedURL : trimmedName,
+                url: trimmedURL
+            )
+            guard !webItems.contains(item), webItems.count < Self.maximumItemsPerKind else {
+                return false
+            }
+            webItems.append(item)
+            return true
+        case .runCommand(let name, let command):
+            let trimmedCommand = command.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedCommand.isEmpty else { return false }
+            let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let item = CommandActionHistoryItem(
+                name: trimmedName.isEmpty ? trimmedCommand : trimmedName,
+                command: trimmedCommand
+            )
+            guard !commandItems.contains(item), commandItems.count < Self.maximumItemsPerKind else {
+                return false
+            }
+            commandItems.append(item)
+            return true
+        }
     }
 
     mutating func delete(_ item: WebActionHistoryItem) -> Bool {
@@ -318,7 +378,7 @@ struct KeyActionHistory: Codable, Equatable {
     private static let maximumItemsPerKind = 30
 }
 
-struct WebActionHistoryItem: Identifiable, Codable, Equatable, Hashable {
+struct WebActionHistoryItem: Identifiable, Codable, Equatable, Hashable, Sendable {
     var name: String
     var url: String
 
@@ -327,7 +387,7 @@ struct WebActionHistoryItem: Identifiable, Codable, Equatable, Hashable {
     }
 }
 
-struct CommandActionHistoryItem: Identifiable, Codable, Equatable, Hashable {
+struct CommandActionHistoryItem: Identifiable, Codable, Equatable, Hashable, Sendable {
     var name: String
     var command: String
 
@@ -357,11 +417,4 @@ extension Set where Element == ModifierKey {
     var displaySymbols: String {
         sortedForDisplay.map(\.shortSymbol).joined(separator: " ")
     }
-}
-
-struct LauncherKey: Codable, Equatable, Hashable {
-    var keyCode: Int
-    var displayName: String
-
-    static let defaultKey = LauncherKey(keyCode: 59, displayName: "Control")
 }

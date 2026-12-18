@@ -8,6 +8,8 @@ struct ApplicationMenuCommand: Identifiable, Equatable, Sendable {
     let isEnabled: Bool
     let shortcut: String?
     let order: Int
+    fileprivate let normalizedTitle: String
+    fileprivate let normalizedPath: String
 
     init(
         id: UUID = UUID(),
@@ -23,6 +25,8 @@ struct ApplicationMenuCommand: Identifiable, Equatable, Sendable {
         self.isEnabled = isEnabled
         self.shortcut = shortcut
         self.order = order
+        self.normalizedTitle = ApplicationMenuSearch.normalize(title)
+        self.normalizedPath = ApplicationMenuSearch.normalize(path.joined(separator: " "))
     }
 
     var pathLabel: String {
@@ -48,8 +52,8 @@ enum ApplicationMenuSearch {
 
         return commands
             .compactMap { command -> (ApplicationMenuCommand, Int)? in
-                let title = normalize(command.title)
-                let path = normalize(command.path.joined(separator: " "))
+                let title = command.normalizedTitle
+                let path = command.normalizedPath
 
                 guard tokens.allSatisfy({ title.contains($0) || path.contains($0) }) else {
                     return nil
@@ -127,7 +131,7 @@ enum ApplicationMenuSearch {
         }
     }
 
-    private static func normalize(_ value: String) -> String {
+    fileprivate static func normalize(_ value: String) -> String {
         value.folding(options: [.caseInsensitive], locale: nil)
     }
 }
@@ -144,18 +148,24 @@ actor ApplicationMenuSession {
         locatorsByID.removeAll()
 
         let application = AXUIElementCreateApplication(processID)
-        guard let menuBar = elementAttribute(application, kAXMenuBarAttribute) else {
+        AccessibilityService.setMessagingTimeout(application)
+
+        guard let menuBar = AccessibilityService.element(application, kAXMenuBarAttribute) else {
             return []
         }
 
         var commands: [ApplicationMenuCommand] = []
-        var stack = children(of: menuBar)
+        var stack = AccessibilityService.elements(menuBar, kAXChildrenAttribute)
             .enumerated()
-            .filter {
-                !ApplicationMenuSearch.isSystemAppleMenu(
-                    role: stringAttribute($0.element, kAXRoleAttribute),
-                    title: stringAttribute($0.element, kAXTitleAttribute),
-                    identifier: stringAttribute($0.element, kAXIdentifierAttribute)
+            .filter { _, element in
+                let attrs = AccessibilityService.multipleAttributes(
+                    element,
+                    names: [kAXRoleAttribute, kAXTitleAttribute, kAXIdentifierAttribute]
+                )
+                return !ApplicationMenuSearch.isSystemAppleMenu(
+                    role: attrs[kAXRoleAttribute] as? String,
+                    title: attrs[kAXTitleAttribute] as? String,
+                    identifier: attrs[kAXIdentifierAttribute] as? String
                 )
             }
             .reversed()
@@ -167,54 +177,55 @@ actor ApplicationMenuSession {
                     depth: 0
                 )
             }
-        var visited = Set<CFHashCode>()
+        var visited = Set<AXElementRef>()
         var visitedCount = 0
 
         while let pending = stack.popLast(),
               visitedCount < Self.maxVisitedElements,
               commands.count < Self.maxCommands {
-            guard !Task.isCancelled else {
-                break
-            }
+            guard !Task.isCancelled else { break }
 
-            let hash = CFHash(pending.element)
-            guard visited.insert(hash).inserted else {
+            guard visited.insert(AXElementRef(pending.element)).inserted else {
                 continue
             }
             visitedCount += 1
 
-            let role = stringAttribute(pending.element, kAXRoleAttribute)
-            let title = stringAttribute(pending.element, kAXTitleAttribute)
-            let children = children(of: pending.element)
-            let hasSubmenu = children.contains {
-                let childRole = stringAttribute($0, kAXRoleAttribute)
+            let attrs = AccessibilityService.multipleAttributes(pending.element, names: Self.menuScanAttributes)
+            let role = attrs[kAXRoleAttribute] as? String
+            let title = attrs[kAXTitleAttribute] as? String
+            let children = attrs[kAXChildrenAttribute] as? [AXUIElement] ?? []
+
+            let hasSubmenu = children.contains { child in
+                let childRole = AccessibilityService.string(child, kAXRoleAttribute)
                 return childRole == kAXMenuRole || childRole == kAXMenuItemRole
             }
-            let executionAction = ApplicationMenuSearch.preferredExecutionAction(
-                in: actionNames(of: pending.element)
-            )
 
-            if ApplicationMenuSearch.isExecutableLeaf(
-                role: role,
-                title: title,
-                hasSubmenu: hasSubmenu,
-                supportsExecution: executionAction != nil
-            ), let title {
-                let id = UUID()
-                locatorsByID[id] = MenuItemLocator(
-                    childIndexes: pending.childIndexes,
-                    title: title
+            if role == kAXMenuItemRole,
+               !hasSubmenu,
+               let title,
+               !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let executionAction = ApplicationMenuSearch.preferredExecutionAction(
+                    in: AccessibilityService.actionNames(of: pending.element)
                 )
-                commands.append(
-                    ApplicationMenuCommand(
-                        id: id,
-                        title: title,
+                if executionAction != nil {
+                    let id = UUID()
+                    locatorsByID[id] = MenuItemLocator(
+                        childIndexes: pending.childIndexes,
                         path: pending.path,
-                        isEnabled: boolAttribute(pending.element, kAXEnabledAttribute) ?? true,
-                        shortcut: shortcutLabel(for: pending.element),
-                        order: commands.count
+                        title: title
                     )
-                )
+                    let enabled = (attrs[kAXEnabledAttribute] as? NSNumber)?.boolValue ?? true
+                    commands.append(
+                        ApplicationMenuCommand(
+                            id: id,
+                            title: title,
+                            path: pending.path,
+                            isEnabled: enabled,
+                            shortcut: Self.shortcutLabel(from: attrs),
+                            order: commands.count
+                        )
+                    )
+                }
             }
 
             guard pending.depth < Self.maxTraversalDepth else {
@@ -245,18 +256,32 @@ actor ApplicationMenuSession {
 
     func perform(commandID: UUID) -> Bool {
         let application = AXUIElementCreateApplication(processID)
+        AccessibilityService.setMessagingTimeout(application)
+
         guard let locator = locatorsByID[commandID],
-              let menuBar = elementAttribute(application, kAXMenuBarAttribute),
-              let element = element(at: locator.childIndexes, from: menuBar),
-              stringAttribute(element, kAXTitleAttribute) == locator.title,
+              let menuBar = AccessibilityService.element(application, kAXMenuBarAttribute)
+        else {
+            return false
+        }
+
+        let targetElement: AXUIElement?
+        if let indexed = element(at: locator.childIndexes, from: menuBar),
+           AccessibilityService.string(indexed, kAXTitleAttribute) == locator.title {
+            targetElement = indexed
+        } else {
+            // Fallback for dynamic menus (e.g. Recent Files, Tabs) whose indices shifted since scan.
+            targetElement = findElement(path: locator.path, title: locator.title, in: menuBar)
+        }
+
+        guard let targetElement,
               let action = ApplicationMenuSearch.preferredExecutionAction(
-                  in: actionNames(of: element)
+                  in: AccessibilityService.actionNames(of: targetElement)
               )
         else {
             return false
         }
 
-        return AXUIElementPerformAction(element, action as CFString) == .success
+        return AXUIElementPerformAction(targetElement, action as CFString) == .success
     }
 
     func clear() {
@@ -266,7 +291,7 @@ actor ApplicationMenuSession {
     private func element(at childIndexes: [Int], from root: AXUIElement) -> AXUIElement? {
         var element = root
         for index in childIndexes {
-            let children = children(of: element)
+            let children = AccessibilityService.elements(element, kAXChildrenAttribute)
             guard children.indices.contains(index) else {
                 return nil
             }
@@ -275,66 +300,54 @@ actor ApplicationMenuSession {
         return element
     }
 
-    private func shortcutLabel(for element: AXUIElement) -> String? {
-        let character = stringAttribute(element, kAXMenuItemCmdCharAttribute)
-        let glyph = integerAttribute(element, kAXMenuItemCmdGlyphAttribute)
-        let virtualKey = integerAttribute(element, kAXMenuItemCmdVirtualKeyAttribute)
-        let key = ApplicationMenuSearch.shortcutCharacterLabel(character)
-            ?? glyph.flatMap(Self.glyphLabel)
-            ?? virtualKey.map(KeyCatalog.displayName)
-
-        guard let key else {
-            return nil
+    private func findElement(path: [String], title: String, in menuBar: AXUIElement) -> AXUIElement? {
+        var currentContainer = menuBar
+        for segment in path {
+            let children = AccessibilityService.elements(currentContainer, kAXChildrenAttribute)
+            guard let matched = children.first(where: {
+                AccessibilityService.string($0, kAXTitleAttribute) == segment
+            }) else {
+                return nil
+            }
+            // Descend through intermediate AXMenu container if present.
+            if let submenu = AccessibilityService.elements(matched, kAXChildrenAttribute).first(where: {
+                AccessibilityService.string($0, kAXRoleAttribute) == kAXMenuRole
+            }) {
+                currentContainer = submenu
+            } else {
+                currentContainer = matched
+            }
         }
 
-        let modifiers = integerAttribute(element, kAXMenuItemCmdModifiersAttribute) ?? 0
+        return AccessibilityService.elements(currentContainer, kAXChildrenAttribute).first {
+            AccessibilityService.string($0, kAXRoleAttribute) == kAXMenuItemRole
+                && AccessibilityService.string($0, kAXTitleAttribute) == title
+        }
+    }
+
+    private static func shortcutLabel(from attrs: [String: AnyObject]) -> String? {
+        let character = attrs[kAXMenuItemCmdCharAttribute] as? String
+        let key: String?
+        if let charLabel = ApplicationMenuSearch.shortcutCharacterLabel(character) {
+            key = charLabel
+        } else if let glyph = (attrs[kAXMenuItemCmdGlyphAttribute] as? NSNumber)?.intValue,
+                  let glyphLabel = Self.glyphLabel(glyph) {
+            key = glyphLabel
+        } else if let virtualKey = (attrs[kAXMenuItemCmdVirtualKeyAttribute] as? NSNumber)?.intValue {
+            key = KeyCatalog.displayName(forKeyCode: virtualKey)
+        } else {
+            key = nil
+        }
+
+        guard let key else { return nil }
+
+        let modifiers = (attrs[kAXMenuItemCmdModifiersAttribute] as? NSNumber)?.intValue ?? 0
         var label = ""
         if modifiers & 4 != 0 { label += "⌃" }
         if modifiers & 2 != 0 { label += "⌥" }
         if modifiers & 1 != 0 { label += "⇧" }
         if modifiers & 8 == 0 { label += "⌘" }
         return label + key
-    }
-
-    private func children(of element: AXUIElement) -> [AXUIElement] {
-        attributeValue(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
-    }
-
-    private func actionNames(of element: AXUIElement) -> [String] {
-        var names: CFArray?
-        guard AXUIElementCopyActionNames(element, &names) == .success else {
-            return []
-        }
-        return names as? [String] ?? []
-    }
-
-    private func attributeValue(_ element: AXUIElement, _ attribute: String) -> AnyObject? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else {
-            return nil
-        }
-        return value as AnyObject?
-    }
-
-    private func stringAttribute(_ element: AXUIElement, _ attribute: String) -> String? {
-        attributeValue(element, attribute) as? String
-    }
-
-    private func boolAttribute(_ element: AXUIElement, _ attribute: String) -> Bool? {
-        attributeValue(element, attribute) as? Bool
-    }
-
-    private func integerAttribute(_ element: AXUIElement, _ attribute: String) -> Int? {
-        (attributeValue(element, attribute) as? NSNumber)?.intValue
-    }
-
-    private func elementAttribute(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
-        guard let value = attributeValue(element, attribute),
-              CFGetTypeID(value) == AXUIElementGetTypeID()
-        else {
-            return nil
-        }
-        return (value as! AXUIElement)
     }
 
     private struct PendingElement {
@@ -346,8 +359,20 @@ actor ApplicationMenuSession {
 
     private struct MenuItemLocator {
         let childIndexes: [Int]
+        let path: [String]
         let title: String
     }
+
+    private static let menuScanAttributes = [
+        kAXRoleAttribute,
+        kAXTitleAttribute,
+        kAXEnabledAttribute,
+        kAXChildrenAttribute,
+        kAXMenuItemCmdCharAttribute,
+        kAXMenuItemCmdGlyphAttribute,
+        kAXMenuItemCmdVirtualKeyAttribute,
+        kAXMenuItemCmdModifiersAttribute
+    ]
 
     private static func glyphLabel(_ glyph: Int) -> String? {
         switch glyph {

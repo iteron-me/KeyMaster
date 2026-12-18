@@ -6,23 +6,23 @@ import WebKit
 final class ActionPaletteController: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate {
     static let shared = ActionPaletteController()
 
-    private var window: ActionPaletteWindow?
-    private var hostingController: NSHostingController<AnyView>?
+    private var window: FloatingPanel?
     private var state: ActionPaletteState?
     private var webView: WKWebView?
+    private var backObserver: NSKeyValueObservation?
+    private var forwardObserver: NSKeyValueObservation?
     private var sourceProcessID: pid_t?
     private var sourceScreen: NSScreen?
-    private var localKeyMonitor: Any?
-    private var localMouseMonitor: Any?
-    private var globalMouseMonitor: Any?
-    private var applicationActivationObserver: NSObjectProtocol?
+    private let dismissMonitor = PanelDismissMonitor()
 
     func toggle() {
         window?.isVisible == true ? close() : show()
     }
 
     func close() {
-        removeMonitors()
+        dismissMonitor.stop()
+        backObserver = nil
+        forwardObserver = nil
         webView?.stopLoading()
         webView?.navigationDelegate = nil
         webView?.uiDelegate = nil
@@ -32,7 +32,6 @@ final class ActionPaletteController: NSObject, NSWindowDelegate, WKNavigationDel
 
         let window = window
         self.window = nil
-        hostingController = nil
         state = nil
         window?.delegate = nil
         window?.orderOut(nil)
@@ -55,9 +54,8 @@ final class ActionPaletteController: NSObject, NSWindowDelegate, WKNavigationDel
             selectionText: capture.text,
             captureError: capture.errorMessage
         )
-        let webView = makeWebView()
         let initialSize = ActionPaletteMetrics.chooserSize(hasError: capture.errorMessage != nil)
-        let window = makeWindow(state: state, webView: webView, size: initialSize)
+        let window = makeWindow(state: state, size: initialSize)
         let frame = ActionPaletteGeometry.chooserFrame(
             selectionFrame: capture.selectionFrame,
             visibleFrame: capture.screen.visibleFrame,
@@ -66,32 +64,58 @@ final class ActionPaletteController: NSObject, NSWindowDelegate, WKNavigationDel
         window.setFrame(frame, display: false)
 
         self.state = state
-        self.webView = webView
         self.window = window
         sourceProcessID = capture.processID
         sourceScreen = capture.screen
-        installMonitors()
+
+        dismissMonitor.start(
+            window: window,
+            onOutsideClick: { [weak self] in self?.close() },
+            onOtherAppActivated: { [weak self] pid in
+                guard let self else { return }
+                if let sourceProcessID = self.sourceProcessID {
+                    if pid != sourceProcessID {
+                        self.close()
+                    }
+                } else {
+                    self.close()
+                }
+            },
+            onKeyDown: { [weak self] event in
+                self?.handleKeyDown(event) ?? false
+            }
+        )
 
         window.orderFrontRegardless()
         window.makeKey()
     }
 
-    private func makeWebView() -> WKWebView {
-        let webView = WKWebView(frame: .zero)
-        webView.navigationDelegate = self
-        webView.uiDelegate = self
-        webView.allowsMagnification = true
-        return webView
+    private func ensureWebView() -> WKWebView {
+        if let webView {
+            return webView
+        }
+        let created = WKWebView(frame: .zero)
+        created.navigationDelegate = self
+        created.uiDelegate = self
+        created.allowsMagnification = true
+        backObserver = created.observe(\.canGoBack, options: [.new]) { [weak self] webView, _ in
+            Task { @MainActor [weak self] in
+                self?.state?.setCanGoBack(webView.canGoBack)
+            }
+        }
+        forwardObserver = created.observe(\.canGoForward, options: [.new]) { [weak self] webView, _ in
+            Task { @MainActor [weak self] in
+                self?.state?.setCanGoForward(webView.canGoForward)
+            }
+        }
+        webView = created
+        state?.webView = created
+        return created
     }
 
-    private func makeWindow(
-        state: ActionPaletteState,
-        webView: WKWebView,
-        size: CGSize
-    ) -> ActionPaletteWindow {
+    private func makeWindow(state: ActionPaletteState, size: CGSize) -> FloatingPanel {
         let view = ActionPaletteView(
             state: state,
-            webView: webView,
             search: { [weak self] in self?.search() },
             goBack: { [weak self] in self?.webView?.goBack() },
             goForward: { [weak self] in self?.webView?.goForward() },
@@ -99,29 +123,14 @@ final class ActionPaletteController: NSObject, NSWindowDelegate, WKNavigationDel
             openInBrowser: { [weak self] in self?.openInBrowser() },
             close: { [weak self] in self?.close() }
         )
-        let controller = NSHostingController(rootView: AnyView(view.appLanguage()))
-        controller.view.frame = NSRect(origin: .zero, size: size)
-        controller.view.autoresizingMask = [.width, .height]
-        controller.view.wantsLayer = true
-        controller.view.layer?.backgroundColor = NSColor.clear.cgColor
-
-        let window = ActionPaletteWindow(
-            contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        window.isReleasedWhenClosed = false
+        let controller = FloatingPanel.makeTransparentHostingController(rootView: view, size: size)
+        let window = FloatingPanel(contentRect: NSRect(origin: .zero, size: size))
         window.delegate = self
         window.contentViewController = controller
-        window.isOpaque = false
-        window.backgroundColor = .clear
         window.hasShadow = true
         window.level = .floating
         window.hidesOnDeactivate = false
         window.collectionBehavior = [.transient, .canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-
-        hostingController = controller
         return window
     }
 
@@ -129,12 +138,12 @@ final class ActionPaletteController: NSObject, NSWindowDelegate, WKNavigationDel
         guard let state,
               let text = state.selectionText,
               let url = ActionPaletteSupport.googleSearchURL(for: text),
-              let webView,
               let sourceScreen
         else {
             return
         }
 
+        let webView = ensureWebView()
         state.showPreview()
         let frame = ActionPaletteGeometry.previewFrame(
             visibleFrame: sourceScreen.visibleFrame,
@@ -145,9 +154,7 @@ final class ActionPaletteController: NSObject, NSWindowDelegate, WKNavigationDel
     }
 
     private func reload() {
-        guard let webView else {
-            return
-        }
+        guard let webView else { return }
         state?.clearWebError()
         if webView.url == nil {
             search()
@@ -166,106 +173,29 @@ final class ActionPaletteController: NSObject, NSWindowDelegate, WKNavigationDel
         close()
     }
 
-    private func installMonitors() {
-        let paletteWindowNumber = window?.windowNumber
-        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard event.windowNumber == paletteWindowNumber,
-                  let command = ActionPaletteKeyCommand(keyCode: event.keyCode)
-            else {
-                return event
-            }
-
-            guard self?.shouldHandle(command) == true else {
-                return event
-            }
-            Task { @MainActor [weak self] in
-                self?.handle(command)
-            }
-            return nil
-        }
-
-        localMouseMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        ) { [weak self] event in
-            Task { @MainActor [weak self] in
-                guard let self, !self.contains(event) else {
-                    return
-                }
-                self.close()
-            }
-            return event
-        }
-
-        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(
-            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.close()
-            }
-        }
-
-        applicationActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] notification in
-            let processID = (notification.userInfo?[NSWorkspace.applicationUserInfoKey]
-                as? NSRunningApplication)?.processIdentifier
-            Task { @MainActor [weak self] in
-                guard let self,
-                      let sourceProcessID = self.sourceProcessID,
-                      let processID,
-                      processID != sourceProcessID
-                else {
-                    return
-                }
-                self.close()
-            }
-        }
-    }
-
-    private func removeMonitors() {
-        if let localKeyMonitor {
-            NSEvent.removeMonitor(localKeyMonitor)
-            self.localKeyMonitor = nil
-        }
-        if let localMouseMonitor {
-            NSEvent.removeMonitor(localMouseMonitor)
-            self.localMouseMonitor = nil
-        }
-        if let globalMouseMonitor {
-            NSEvent.removeMonitor(globalMouseMonitor)
-            self.globalMouseMonitor = nil
-        }
-        if let applicationActivationObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(applicationActivationObserver)
-            self.applicationActivationObserver = nil
-        }
-    }
-
-    private func shouldHandle(_ command: ActionPaletteKeyCommand) -> Bool {
-        state?.phase == .chooser || command == .close
-    }
-
-    private func handle(_ command: ActionPaletteKeyCommand) {
-        switch command {
-        case .execute:
-            search()
-        case .moveSelection:
-            break
-        case .close:
-            close()
-        }
-    }
-
-    private func contains(_ event: NSEvent) -> Bool {
-        guard let window else {
+    private func handleKeyDown(_ event: NSEvent) -> Bool {
+        let disallowedModifiers = event.modifierFlags.intersection([.command, .option, .control])
+        guard disallowedModifiers.isEmpty,
+              let command = ActionPaletteKeyCommand(keyCode: event.keyCode)
+        else {
             return false
         }
-        let point = event.window.map {
-            $0.convertPoint(toScreen: event.locationInWindow)
-        } ?? NSEvent.mouseLocation
-        return window.frame.contains(point)
+
+        switch command {
+        case .close:
+            close()
+            return true
+        case .execute:
+            guard state?.phase == .chooser else { return false }
+            if state?.captureError != nil {
+                close()
+            } else {
+                search()
+            }
+            return true
+        case .moveSelection:
+            return false
+        }
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation?) {
@@ -276,11 +206,8 @@ final class ActionPaletteController: NSObject, NSWindowDelegate, WKNavigationDel
         state?.finishLoading(webView: webView)
     }
 
-    func webView(
-        _ webView: WKWebView,
-        didFail navigation: WKNavigation?,
-        withError error: Error
-    ) {
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation?, withError error: Error) {
+        guard (error as NSError).code != NSURLErrorCancelled else { return }
         state?.failLoading(webView: webView)
     }
 
@@ -289,6 +216,7 @@ final class ActionPaletteController: NSObject, NSWindowDelegate, WKNavigationDel
         didFailProvisionalNavigation navigation: WKNavigation?,
         withError error: Error
     ) {
+        guard (error as NSError).code != NSURLErrorCancelled else { return }
         state?.failLoading(webView: webView)
     }
 
@@ -342,6 +270,7 @@ private final class ActionPaletteState: ObservableObject {
 
     let selectionText: String?
     let captureError: String?
+    @Published var webView: WKWebView?
     @Published private(set) var phase: Phase = .chooser
     @Published private(set) var isLoading = false
     @Published private(set) var canGoBack = false
@@ -366,28 +295,32 @@ private final class ActionPaletteState: ObservableObject {
 
     func finishLoading(webView: WKWebView) {
         isLoading = false
-        updateNavigation(webView: webView)
+        canGoBack = webView.canGoBack
+        canGoForward = webView.canGoForward
     }
 
     func failLoading(webView: WKWebView) {
         isLoading = false
         webError = L10n.string("Page unavailable")
-        updateNavigation(webView: webView)
+        canGoBack = webView.canGoBack
+        canGoForward = webView.canGoForward
+    }
+
+    func setCanGoBack(_ value: Bool) {
+        if canGoBack != value { canGoBack = value }
+    }
+
+    func setCanGoForward(_ value: Bool) {
+        if canGoForward != value { canGoForward = value }
     }
 
     func clearWebError() {
         webError = nil
     }
-
-    private func updateNavigation(webView: WKWebView) {
-        canGoBack = webView.canGoBack
-        canGoForward = webView.canGoForward
-    }
 }
 
 private struct ActionPaletteView: View {
     @ObservedObject var state: ActionPaletteState
-    let webView: WKWebView
     let search: () -> Void
     let goBack: () -> Void
     let goForward: () -> Void
@@ -408,7 +341,7 @@ private struct ActionPaletteView: View {
         .background(.ultraThinMaterial)
         .clipShape(paletteShape)
         .overlay {
-            paletteShape.strokeBorder(Color.white.opacity(0.22), lineWidth: 1)
+            paletteShape.strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
         }
     }
 
@@ -469,7 +402,9 @@ private struct ActionPaletteView: View {
                 .frame(height: 1)
 
             ZStack {
-                ActionPaletteWebView(webView: webView)
+                if let webView = state.webView {
+                    ActionPaletteWebView(webView: webView)
+                }
 
                 if let error = state.webError {
                     VStack(spacing: 12) {
@@ -517,9 +452,4 @@ private struct ActionPaletteWebView: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: WKWebView, context: Context) {}
-}
-
-private final class ActionPaletteWindow: NSPanel {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
 }

@@ -4,8 +4,6 @@ struct PomodoroControlPanelView: View {
     @ObservedObject var timer: PomodoroTimer
     let close: () -> Void
 
-    @State private var hoveredControl: PomodoroControlHint?
-
     var body: some View {
         ZStack {
             panelContent
@@ -39,32 +37,11 @@ struct PomodoroControlPanelView: View {
             usesMaterial: true,
             showsShadow: false
         )
-        .overlay(alignment: .bottom) {
-            if let hoveredControl, let tooltipTitle = tooltipTitle(for: hoveredControl) {
-                Text(tooltipTitle)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(.regularMaterial, in: Capsule())
-                    .overlay {
-                        Capsule()
-                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
-                            .allowsHitTesting(false)
-                    }
-                    .shadow(color: .black.opacity(0.10), radius: 8, y: 3)
-                    .padding(.bottom, 43)
-                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                    .allowsHitTesting(false)
-            }
-        }
-        .animation(.easeOut(duration: 0.12), value: hoveredControl)
     }
 
     private var header: some View {
         HStack(spacing: 7) {
-            Image(systemName: timer.phase == .focus ? "timer" : "cup.and.saucer.fill")
+            Image(systemName: headerSymbolName)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(phaseTint)
                 .frame(width: 16, height: 16)
@@ -84,7 +61,15 @@ struct PomodoroControlPanelView: View {
             .keyboardShortcut(.cancelAction)
             .buttonStyle(PomodoroIconButtonStyle(tint: .secondary, isProminent: false))
             .help(L10n.string("Close (Esc)"))
-            .onHover { updateHover(.close, isHovered: $0) }
+        }
+    }
+
+    private var headerSymbolName: String {
+        switch timer.phase {
+        case .shortBreak, .longBreak:
+            "cup.and.saucer.fill"
+        case .focus, nil:
+            "timer"
         }
     }
 
@@ -115,7 +100,6 @@ struct PomodoroControlPanelView: View {
             .keyboardShortcut(.space, modifiers: [])
             .buttonStyle(PomodoroIconButtonStyle(tint: phaseTint, isProminent: true))
             .help("\(timer.primaryActionTitle) (Space)")
-            .onHover { updateHover(.primary, isHovered: $0) }
 
             if timer.mode != .idle {
                 Button {
@@ -128,7 +112,6 @@ struct PomodoroControlPanelView: View {
                 .keyboardShortcut("n", modifiers: [])
                 .buttonStyle(PomodoroIconButtonStyle(tint: .blue, isProminent: false))
                 .help(L10n.string("Skip (N)"))
-                .onHover { updateHover(.skip, isHovered: $0) }
 
                 Button {
                     timer.stop()
@@ -140,52 +123,18 @@ struct PomodoroControlPanelView: View {
                 .keyboardShortcut("s", modifiers: [])
                 .buttonStyle(PomodoroIconButtonStyle(tint: .red, isProminent: false))
                 .help(L10n.string("Stop (S)"))
-                .onHover { updateHover(.stop, isHovered: $0) }
             }
         }
         .frame(height: 28)
     }
 
-    private func updateHover(_ control: PomodoroControlHint, isHovered: Bool) {
-        if isHovered {
-            hoveredControl = control
-        } else if hoveredControl == control {
-            hoveredControl = nil
-        }
-    }
-
-    private func tooltipTitle(for control: PomodoroControlHint) -> String? {
-        switch control {
-        case .close:
-            L10n.string("Close (Esc)")
-        case .primary:
-            "\(timer.primaryActionTitle) (Space)"
-        case .skip:
-            timer.mode == .idle ? nil : L10n.string("Skip (N)")
-        case .stop:
-            timer.mode == .idle ? nil : L10n.string("Stop (S)")
-        }
-    }
-
     private var phaseTint: Color {
         switch timer.phase {
-        case .focus:
-            .red
-        case .shortBreak:
-            .green
-        case .longBreak:
-            .blue
-        case nil:
-            .red
+        case .focus, nil: .red
+        case .shortBreak: .green
+        case .longBreak: .blue
         }
     }
-}
-
-private enum PomodoroControlHint: Equatable {
-    case close
-    case primary
-    case skip
-    case stop
 }
 
 private struct PomodoroIconButtonStyle: ButtonStyle {

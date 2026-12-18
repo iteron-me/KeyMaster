@@ -2,28 +2,43 @@ import Foundation
 
 @MainActor
 final class ToolRegistry {
+    nonisolated static let defaultTools: [any KeyMasterTool] = [
+        CalendarTodoTool(),
+        PomodoroTool(),
+        ScreenshotAreaTool(),
+        ScreenNavigationTool(),
+        ApplicationCommandPaletteTool(),
+        ActionPaletteTool(),
+        WindowManagementTool()
+    ]
+
+    nonisolated private static let defaultToolsByID: [String: any KeyMasterTool] = Dictionary(
+        uniqueKeysWithValues: defaultTools.map { ($0.id, $0) }
+    )
+
     static let shared = ToolRegistry()
 
+    let allTools: [any KeyMasterTool]
+    /// Tools shown as direct entries in the keyboard shortcut action picker.
     let tools: [any KeyMasterTool]
+    let primaryMenuTools: [any KeyMasterTool]
+    let secondaryMenuTools: [any KeyMasterTool]
     private let toolsByID: [String: any KeyMasterTool]
 
-    init(
-        tools: [any KeyMasterTool] = [
-            ScreenshotAreaTool(),
-            PomodoroTool(),
-            CalendarTodoTool(),
-            ScreenNavigationTool(),
-            ApplicationCommandPaletteTool(),
-            ActionPaletteTool()
-        ]
-    ) {
-        self.tools = tools
-        let runnableTools = tools + [WindowManagementTool()]
-        toolsByID = Dictionary(uniqueKeysWithValues: runnableTools.map { ($0.id, $0) })
+    init(tools: [any KeyMasterTool] = ToolRegistry.defaultTools) {
+        self.allTools = tools
+        self.tools = tools.filter(\.isSelectableInKeyPicker)
+        self.primaryMenuTools = tools.filter { $0.menuPlacement == .primary }
+        self.secondaryMenuTools = tools.filter { $0.menuPlacement == .secondary }
+        self.toolsByID = Dictionary(uniqueKeysWithValues: tools.map { ($0.id, $0) })
     }
 
     func tool(for id: String) -> (any KeyMasterTool)? {
         toolsByID[id]
+    }
+
+    nonisolated static func localizedDisplayName(for invocation: ToolInvocation) -> String {
+        defaultToolsByID[invocation.toolID]?.localizedDisplayName(for: invocation) ?? invocation.displayName
     }
 
     func run(_ invocation: ToolInvocation) async throws {

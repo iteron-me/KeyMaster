@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import Synchronization
 
 enum ScreenNavigationKeyInput {
     case escape
@@ -10,11 +11,16 @@ enum ScreenNavigationKeyInput {
     case downArrow
 }
 
-final class ScreenNavigationKeyboardMonitor {
+final class ScreenNavigationKeyboardMonitor: @unchecked Sendable {
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var suppressedKeyCodes: Set<Int> = []
     private var handleKeyInput: (@MainActor (ScreenNavigationKeyInput) -> Void)?
+    private let sessionToken = Mutex<UInt64>(0)
+
+    deinit {
+        stop()
+    }
 
     var isRunning: Bool {
         eventTap != nil
@@ -22,6 +28,7 @@ final class ScreenNavigationKeyboardMonitor {
 
     func start(handleKeyInput: @escaping @MainActor (ScreenNavigationKeyInput) -> Void) {
         stop()
+        sessionToken.withLock { $0 &+= 1 }
         self.handleKeyInput = handleKeyInput
 
         let eventMask = (1 << CGEventType.keyDown.rawValue)
@@ -50,8 +57,11 @@ final class ScreenNavigationKeyboardMonitor {
     }
 
     func stop() {
+        sessionToken.withLock { $0 &+= 1 }
+
         if let eventTap {
             CGEvent.tapEnable(tap: eventTap, enable: false)
+            CFMachPortInvalidate(eventTap)
         }
 
         if let runLoopSource {
@@ -79,6 +89,7 @@ final class ScreenNavigationKeyboardMonitor {
         }
 
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            suppressedKeyCodes.removeAll()
             if let eventTap {
                 CGEvent.tapEnable(tap: eventTap, enable: true)
             }
@@ -102,7 +113,11 @@ final class ScreenNavigationKeyboardMonitor {
             return Unmanaged.passUnretained(event)
         }
 
-        Task { @MainActor [handleKeyInput] in
+        let token = sessionToken.withLock { $0 }
+        Task { @MainActor [weak self, handleKeyInput] in
+            guard let self, self.sessionToken.withLock({ $0 }) == token else {
+                return
+            }
             handleKeyInput?(input)
         }
 

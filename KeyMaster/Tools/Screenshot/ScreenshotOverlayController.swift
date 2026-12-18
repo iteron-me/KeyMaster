@@ -1,11 +1,14 @@
 import AppKit
+import OSLog
 import SwiftUI
+
+private let screenshotLogger = Logger(subsystem: "app.keymaster.mac", category: "Screenshot")
 
 @MainActor
 final class ScreenshotOverlayController {
     static let shared = ScreenshotOverlayController()
 
-    private var windows: [ScreenshotOverlayWindow] = []
+    private var windows: [FullscreenOverlayWindowFactory.OverlayWindow] = []
     private var captureSessionID: UUID?
 
     func beginCapture() {
@@ -17,12 +20,17 @@ final class ScreenshotOverlayController {
 
         let sessionID = UUID()
         captureSessionID = sessionID
-        let targets = NSScreen.screens.map {
-            ScreenshotOverlayTarget(screen: $0, displayID: $0.displayID, size: $0.frame.size)
+        let targets = NSScreen.screens.map { screen in
+            ScreenshotOverlayTarget(
+                screen: screen,
+                displayID: DisplayGeometry.displayID(for: screen) ?? CGMainDisplayID(),
+                size: screen.frame.size
+            )
         }
 
         Task { @MainActor [weak self] in
-            let previews = await Self.previewImages(for: targets)
+            let requests = targets.map { (displayID: $0.displayID, size: $0.size) }
+            let previews = await ScreenshotService.previewImages(for: requests)
             guard self?.captureSessionID == sessionID else {
                 return
             }
@@ -35,26 +43,20 @@ final class ScreenshotOverlayController {
         for targets: [ScreenshotOverlayTarget],
         previews: [CGDirectDisplayID: CGImage]
     ) {
-        let preparedWindows: [ScreenshotOverlayWindow] = targets.compactMap { target in
-            let displayID = target.displayID
-            guard let screenImage = previews[displayID] else {
+        let preparedWindows: [FullscreenOverlayWindowFactory.OverlayWindow] = targets.compactMap { target in
+            guard let screenImage = previews[target.displayID] else {
                 return nil
             }
 
-            let window = ScreenshotOverlayWindow(
-                contentRect: NSRect(origin: .zero, size: target.screen.frame.size),
-                styleMask: .borderless,
-                backing: .buffered,
-                defer: false,
-                screen: target.screen
-            )
+            var weakWindowRef: WeakWindowBox?
+            let box = WeakWindowBox()
+            weakWindowRef = box
+
             let view = ScreenshotSelectionView(
                 screenImage: screenImage,
-                activate: { [weak window] in
-                    guard window?.isKeyWindow == false else {
-                        return
-                    }
-                    window?.makeKey()
+                activate: {
+                    guard let window = weakWindowRef?.window, !window.isKeyWindow else { return }
+                    window.makeKey()
                 },
                 copy: { [weak self] rect, annotations in
                     self?.copySelection(
@@ -78,21 +80,14 @@ final class ScreenshotOverlayController {
                 }
             )
 
-            let controller = NSHostingController(rootView: view.appLanguage())
-            controller.view.frame = NSRect(origin: .zero, size: target.screen.frame.size)
-            controller.view.wantsLayer = true
-
-            window.contentViewController = controller
-            window.isReleasedWhenClosed = false
-            window.isOpaque = false
-            window.backgroundColor = .clear
-            window.alphaValue = 0
-            window.animationBehavior = .none
-            window.hasShadow = false
-            window.level = .screenSaver
-            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-            window.ignoresMouseEvents = false
-            window.acceptsMouseMovedEvents = true
+            let window = FullscreenOverlayWindowFactory.makeWindow(
+                for: target.screen,
+                allowsKeyFocus: true,
+                ignoresMouseEvents: false,
+                acceptsMouseMovedEvents: true,
+                rootView: view
+            )
+            box.window = window
             return window
         }
 
@@ -102,48 +97,18 @@ final class ScreenshotOverlayController {
         }
 
         windows = preparedWindows
-        windows.forEach { window in
-            window.contentView?.layoutSubtreeIfNeeded()
-            window.contentView?.displayIfNeeded()
-        }
-
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0
-            context.allowsImplicitAnimation = false
-            windows.forEach { window in
-                window.alphaValue = 1
-                window.orderFrontRegardless()
-            }
-        }
+        FullscreenOverlayWindowFactory.reveal(windows)
 
         let mouseLocation = NSEvent.mouseLocation
         let keyWindow = windows.first { $0.screen?.frame.contains(mouseLocation) == true } ?? windows[0]
         DispatchQueue.main.async { [weak keyWindow] in
-            guard keyWindow?.isVisible == true else {
+            guard let keyWindow, keyWindow.isVisible else {
                 return
             }
 
             NSApp.activate(ignoringOtherApps: true)
-            keyWindow?.makeKey()
+            keyWindow.makeKey()
         }
-    }
-
-    private static func previewImages(for targets: [ScreenshotOverlayTarget]) async -> [CGDirectDisplayID: CGImage] {
-        var previews: [CGDirectDisplayID: CGImage] = [:]
-
-        for target in targets {
-            do {
-                let preview = try await ScreenshotService.previewImage(
-                    size: target.size,
-                    on: target.displayID
-                )
-                previews[target.displayID] = preview
-            } catch {
-                assertionFailure("Failed to capture screenshot preview: \(error)")
-            }
-        }
-
-        return previews
     }
 
     private func copySelection(
@@ -162,7 +127,7 @@ final class ScreenshotOverlayController {
             try ScreenshotService.copyToPasteboard(image)
             closeSelection()
         } catch {
-            assertionFailure("Failed to capture screenshot: \(error)")
+            screenshotLogger.error("Failed to capture screenshot: \(error.localizedDescription, privacy: .public)")
             showScreenshotFailureAlert(title: L10n.string("Screenshot Failed"), error: error)
         }
     }
@@ -184,7 +149,7 @@ final class ScreenshotOverlayController {
             ScreenshotPinController.shared.pin(image, sourceRect: rect, screenFrame: screenFrame)
             closeSelection()
         } catch {
-            assertionFailure("Failed to pin screenshot: \(error)")
+            screenshotLogger.error("Failed to pin screenshot: \(error.localizedDescription, privacy: .public)")
             showScreenshotFailureAlert(title: L10n.string("Unable to Pin Screenshot"), error: error)
         }
     }
@@ -208,19 +173,12 @@ final class ScreenshotOverlayController {
     }
 }
 
+private final class WeakWindowBox {
+    weak var window: NSWindow?
+}
+
 private struct ScreenshotOverlayTarget {
     var screen: NSScreen
     var displayID: CGDirectDisplayID
     var size: CGSize
-}
-
-private extension NSScreen {
-    var displayID: CGDirectDisplayID {
-        let number = deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
-        return number?.uint32Value ?? CGMainDisplayID()
-    }
-}
-
-final class ScreenshotOverlayWindow: NSWindow {
-    override var canBecomeKey: Bool { true }
 }

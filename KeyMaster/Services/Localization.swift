@@ -45,6 +45,12 @@ final class LanguageSettings: Observable, Sendable {
             return selection.withLock { $0 }
         }
         set {
+            let changed = selection.withLock { current -> Bool in
+                guard current != newValue else { return false }
+                return true
+            }
+            guard changed else { return }
+
             registrar.withMutation(of: self, keyPath: \.language) {
                 selection.withLock { $0 = newValue }
                 UserDefaults.standard.set(newValue.rawValue, forKey: AppLanguage.preferenceKey)
@@ -54,12 +60,21 @@ final class LanguageSettings: Observable, Sendable {
 }
 
 enum L10n {
-    static func bundle(for language: AppLanguage) -> Bundle {
-        guard let path = Bundle.main.path(forResource: language.rawValue, ofType: "lproj"),
-              let bundle = Bundle(path: path) else {
-            return .main
+    private static let cachedBundles: [AppLanguage: Bundle] = {
+        var map: [AppLanguage: Bundle] = [:]
+        for language in AppLanguage.allCases {
+            if let path = Bundle.main.path(forResource: language.rawValue, ofType: "lproj"),
+               let bundle = Bundle(path: path) {
+                map[language] = bundle
+            } else {
+                map[language] = .main
+            }
         }
-        return bundle
+        return map
+    }()
+
+    static func bundle(for language: AppLanguage) -> Bundle {
+        cachedBundles[language] ?? .main
     }
 
     static func string(_ value: String.LocalizationValue) -> String {

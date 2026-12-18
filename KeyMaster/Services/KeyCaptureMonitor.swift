@@ -1,85 +1,36 @@
 import AppKit
-import CoreGraphics
 
-final class KeyCaptureMonitor {
-    private var monitor: Any?
-
-    func start(onCapture: @escaping (LauncherKey) -> Void) {
-        stop()
-
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { event in
-            if event.type == .flagsChanged {
-                if let key = Self.launcherKey(fromModifierEvent: event) {
-                    onCapture(key)
-                    return nil
-                }
-                return event
-            }
-
-            onCapture(
-                LauncherKey(
-                    keyCode: Int(event.keyCode),
-                    displayName: Self.displayName(for: event)
-                )
-            )
-            return nil
-        }
-    }
-
-    func stop() {
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-        }
-
-        monitor = nil
-    }
-
-    private static func launcherKey(fromModifierEvent event: NSEvent) -> LauncherKey? {
-        switch event.keyCode {
-        case 55, 54:
-            LauncherKey(keyCode: Int(event.keyCode), displayName: "Command")
-        case 59, 62:
-            LauncherKey(keyCode: Int(event.keyCode), displayName: "Control")
-        case 58, 61:
-            LauncherKey(keyCode: Int(event.keyCode), displayName: "Option")
-        case 56, 60:
-            LauncherKey(keyCode: Int(event.keyCode), displayName: "Shift")
-        case 57:
-            LauncherKey(keyCode: Int(event.keyCode), displayName: "Caps Lock")
-        default:
-            nil
-        }
-    }
-
-    private static func displayName(for event: NSEvent) -> String {
-        if let key = KeyCatalog.defaultKeys.first(where: { $0.keyCode == Int(event.keyCode) }) {
-            return key.label
-        }
-
-        if let characters = event.charactersIgnoringModifiers, !characters.isEmpty {
-            return characters.uppercased()
-        }
-
-        return "Key \(event.keyCode)"
-    }
+@MainActor
+protocol ModifierMonitoring: AnyObject, Sendable {
+    var isRunning: Bool { get }
+    func start(onChange: @escaping @MainActor (ModifierSnapshot) -> Void)
+    func stop()
 }
 
 @MainActor
-final class ModifierLayerMonitor {
+final class ModifierLayerMonitor: ModifierMonitoring {
     private var localMonitor: Any?
     private var globalMonitor: Any?
+
+    var isRunning: Bool {
+        localMonitor != nil || globalMonitor != nil
+    }
 
     func start(onChange: @escaping @MainActor (ModifierSnapshot) -> Void) {
         stop()
 
-        localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .keyUp]) { event in
-            onChange(Self.snapshot(from: event))
+        // Emit current modifier flags immediately so held keys show on panel open.
+        onChange(Self.snapshot(from: NSEvent.modifierFlags))
+
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
+            onChange(Self.snapshot(from: event.modifierFlags))
             return event
         }
 
-        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged, .keyDown, .keyUp]) { event in
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { event in
+            let flags = event.modifierFlags
             Task { @MainActor in
-                onChange(Self.snapshot(from: event))
+                onChange(Self.snapshot(from: flags))
             }
         }
     }
@@ -87,38 +38,34 @@ final class ModifierLayerMonitor {
     func stop() {
         if let localMonitor {
             NSEvent.removeMonitor(localMonitor)
+            self.localMonitor = nil
         }
 
         if let globalMonitor {
             NSEvent.removeMonitor(globalMonitor)
+            self.globalMonitor = nil
         }
-
-        localMonitor = nil
-        globalMonitor = nil
     }
 
-    private static func snapshot(from event: NSEvent) -> ModifierSnapshot {
-        return ModifierSnapshot(
-            modifiers: modifiers(from: event.modifierFlags),
-            keyCodes: modifierKeyCodes(from: event.modifierFlags)
+    private static func snapshot(from flags: NSEvent.ModifierFlags) -> ModifierSnapshot {
+        ModifierSnapshot(
+            modifiers: modifiers(from: flags),
+            keyCodes: modifierKeyCodes(from: flags)
         )
     }
 
-    static func modifiers(from flags: NSEvent.ModifierFlags) -> Set<ModifierKey> {
+    nonisolated static func modifiers(from flags: NSEvent.ModifierFlags) -> Set<ModifierKey> {
         var modifiers: Set<ModifierKey> = []
 
         if flags.contains(.control) {
             modifiers.insert(.control)
         }
-
         if flags.contains(.option) {
             modifiers.insert(.option)
         }
-
         if flags.contains(.shift) {
             modifiers.insert(.shift)
         }
-
         if flags.contains(.command) {
             modifiers.insert(.command)
         }
@@ -130,37 +77,14 @@ final class ModifierLayerMonitor {
         let rawFlags = flags.rawValue
         var keyCodes: Set<Int> = []
 
-        if rawFlags & Self.leftControlMask != 0 {
-            keyCodes.insert(59)
-        }
-
-        if rawFlags & Self.rightControlMask != 0 {
-            keyCodes.insert(62)
-        }
-
-        if rawFlags & Self.leftShiftMask != 0 {
-            keyCodes.insert(56)
-        }
-
-        if rawFlags & Self.rightShiftMask != 0 {
-            keyCodes.insert(60)
-        }
-
-        if rawFlags & Self.leftCommandMask != 0 {
-            keyCodes.insert(55)
-        }
-
-        if rawFlags & Self.rightCommandMask != 0 {
-            keyCodes.insert(54)
-        }
-
-        if rawFlags & Self.leftOptionMask != 0 {
-            keyCodes.insert(58)
-        }
-
-        if rawFlags & Self.rightOptionMask != 0 {
-            keyCodes.insert(61)
-        }
+        if rawFlags & Self.leftControlMask != 0 { keyCodes.insert(59) }
+        if rawFlags & Self.rightControlMask != 0 { keyCodes.insert(62) }
+        if rawFlags & Self.leftShiftMask != 0 { keyCodes.insert(56) }
+        if rawFlags & Self.rightShiftMask != 0 { keyCodes.insert(60) }
+        if rawFlags & Self.leftCommandMask != 0 { keyCodes.insert(55) }
+        if rawFlags & Self.rightCommandMask != 0 { keyCodes.insert(54) }
+        if rawFlags & Self.leftOptionMask != 0 { keyCodes.insert(58) }
+        if rawFlags & Self.rightOptionMask != 0 { keyCodes.insert(61) }
 
         return keyCodes
     }

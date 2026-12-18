@@ -101,17 +101,21 @@ struct CalendarTodoView: View {
         case .week:
             CalendarTodoWeekView(
                 day: state.selectedDay,
+                today: state.today,
                 store: store,
                 openDay: state.openDay
             )
         case .month:
             CalendarTodoMonthView(
                 day: state.selectedDay,
-                store: store
+                today: state.today,
+                store: store,
+                openDay: state.openDay
             )
         case .year:
             CalendarTodoYearView(
                 day: state.selectedDay,
+                today: state.today,
                 store: store,
                 openDay: state.openDay,
                 openMonth: state.openMonth
@@ -283,12 +287,17 @@ private struct CalendarTodoRow: View {
 
 private struct CalendarTodoWeekView: View {
     let day: CalendarTodoDay
+    let today: CalendarTodoDay
     @ObservedObject var store: CalendarTodoStore
     let openDay: (CalendarTodoDay) -> Void
 
     var body: some View {
+        let weekDays = CalendarTodoLayout.week(containing: day)
+        let lastDay = weekDays.last
+
         HStack(spacing: 0) {
-            ForEach(CalendarTodoLayout.week(containing: day), id: \.self) { weekDay in
+            ForEach(weekDays, id: \.self) { weekDay in
+                let isToday = weekDay == today
                 VStack(alignment: .leading, spacing: 8) {
                     Button {
                         openDay(weekDay)
@@ -298,8 +307,8 @@ private struct CalendarTodoWeekView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             Text("\(weekDay.day)")
-                                .font(.title3.weight(CalendarTodoLayout.isToday(weekDay) ? .bold : .medium))
-                                .foregroundStyle(CalendarTodoLayout.isToday(weekDay) ? Color.accentColor : .primary)
+                                .font(.title3.weight(isToday ? .bold : .medium))
+                                .foregroundStyle(isToday ? Color.accentColor : .primary)
                         }
                     }
                     .buttonStyle(.plain)
@@ -330,7 +339,7 @@ private struct CalendarTodoWeekView: View {
                 .padding(10)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
-                if weekDay != CalendarTodoLayout.week(containing: day).last {
+                if weekDay != lastDay {
                     Divider()
                 }
             }
@@ -347,7 +356,9 @@ private struct CalendarTodoWeekView: View {
 
 private struct CalendarTodoMonthView: View {
     let day: CalendarTodoDay
+    let today: CalendarTodoDay
     @ObservedObject var store: CalendarTodoStore
+    let openDay: (CalendarTodoDay) -> Void
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 0), count: 7)
 
@@ -373,13 +384,15 @@ private struct CalendarTodoMonthView: View {
                     ForEach(Array(days.enumerated()), id: \.element) { index, cellDay in
                         CalendarTodoMonthCell(
                             day: cellDay,
+                            isToday: cellDay == today,
                             isInMonth: cellDay.year == day.year && cellDay.month == day.month,
                             weekNumber: index.isMultiple(of: 7)
                                 ? CalendarTodoLayout.weekNumber(containing: cellDay)
                                 : nil,
                             todos: store.todos(on: cellDay),
                             store: store,
-                            add: { store.add(title: $0, notes: $1, on: cellDay) }
+                            add: { store.add(title: $0, notes: $1, on: cellDay) },
+                            openDay: { openDay(cellDay) }
                         )
                         .frame(height: rowHeight)
                     }
@@ -401,27 +414,27 @@ private struct CalendarTodoMonthView: View {
 
 private struct CalendarTodoMonthCell: View {
     let day: CalendarTodoDay
+    let isToday: Bool
     let isInMonth: Bool
     let weekNumber: Int?
     let todos: [CalendarTodo]
     @ObservedObject var store: CalendarTodoStore
     let add: (String, String) -> Bool
+    let openDay: () -> Void
 
     @State private var isAdding = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Button {
-                isAdding = true
-            } label: {
+            Button(action: openDay) {
                 HStack {
                     Text(CalendarTodoLayout.dayTitle(day))
-                        .font(.system(size: 13, weight: CalendarTodoLayout.isToday(day) ? .semibold : .regular))
-                        .foregroundStyle(CalendarTodoLayout.isToday(day) ? Color.white : Color.primary)
-                        .padding(.horizontal, CalendarTodoLayout.isToday(day) ? 6 : 0)
+                        .font(.system(size: 13, weight: isToday ? .semibold : .regular))
+                        .foregroundStyle(isToday ? Color.white : Color.primary)
+                        .padding(.horizontal, isToday ? 6 : 0)
                         .frame(height: 24)
                         .background {
-                            if CalendarTodoLayout.isToday(day) {
+                            if isToday {
                                 Capsule().fill(Color.accentColor)
                             }
                         }
@@ -461,9 +474,12 @@ private struct CalendarTodoMonthCell: View {
             }
 
             if todos.count > 3 {
-                Text("+\(todos.count - 3)")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                Button(action: openDay) {
+                    Text("+\(todos.count - 3)")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
             }
 
             Button {
@@ -501,87 +517,9 @@ private struct CalendarTodoMonthCell: View {
     }
 }
 
-private struct CalendarTodoQuickAddView: View {
-    let day: CalendarTodoDay
-    let add: (String, String) -> Bool
-    let dismiss: () -> Void
-
-    @State private var title = ""
-    @State private var notes = ""
-    @FocusState private var isFocused: Bool
-
-    var body: some View {
-        VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(L10n.string("New task"))
-                    .font(.system(size: 16, weight: .semibold))
-
-                Text(CalendarTodoLayout.periodTitle(mode: .day, day: day))
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(18)
-
-            Rectangle()
-                .fill(Color.primary.opacity(0.08))
-                .frame(height: 1)
-
-            VStack(alignment: .leading, spacing: 14) {
-                CalendarTodoFieldLabel(title: L10n.string("Title"), systemImage: "text.cursor")
-
-                TextField(L10n.string("What needs to be done?"), text: $title)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 14, weight: .medium))
-                    .padding(.horizontal, 12)
-                    .frame(height: 40)
-                    .background(CalendarTodoFormStyle.fieldBackground)
-                    .overlay(CalendarTodoFormStyle.fieldBorder)
-                    .focused($isFocused)
-                    .onSubmit(addTodo)
-
-                CalendarTodoFieldLabel(title: L10n.string("Content"), systemImage: "text.alignleft")
-
-                CalendarTodoNotesEditor(text: $notes, placeholder: L10n.string("Add details"))
-                    .frame(height: 96)
-            }
-            .padding(18)
-
-            HStack(spacing: 8) {
-                Spacer()
-
-                Button(action: addTodo) {
-                    Label(L10n.string("Add task"), systemImage: "plus")
-                }
-                .buttonStyle(CalendarTodoFormButtonStyle(isPrimary: true))
-                .keyboardShortcut(.defaultAction)
-                .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            .padding(.horizontal, 18)
-            .padding(.bottom, 18)
-        }
-        .frame(width: 360)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .onAppear {
-            isFocused = true
-        }
-        .onExitCommand(perform: dismiss)
-    }
-
-    private func addTodo() {
-        guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return
-        }
-        guard add(title, notes) else {
-            return
-        }
-        dismiss()
-    }
-}
-
 private struct CalendarTodoYearView: View {
     let day: CalendarTodoDay
+    let today: CalendarTodoDay
     @ObservedObject var store: CalendarTodoStore
     let openDay: (CalendarTodoDay) -> Void
     let openMonth: (CalendarTodoDay) -> Void
@@ -594,6 +532,7 @@ private struct CalendarTodoYearView: View {
                 ForEach(CalendarTodoLayout.months(inYearContaining: day), id: \.self) { month in
                     CalendarTodoMiniMonth(
                         month: month,
+                        today: today,
                         store: store,
                         openDay: openDay,
                         openMonth: { openMonth(month) }
@@ -607,6 +546,7 @@ private struct CalendarTodoYearView: View {
 
 private struct CalendarTodoMiniMonth: View {
     let month: CalendarTodoDay
+    let today: CalendarTodoDay
     @ObservedObject var store: CalendarTodoStore
     let openDay: (CalendarTodoDay) -> Void
     let openMonth: () -> Void
@@ -634,21 +574,23 @@ private struct CalendarTodoMiniMonth: View {
 
                 ForEach(CalendarTodoLayout.month(containing: month), id: \.self) { cellDay in
                     if cellDay.year == month.year && cellDay.month == month.month {
+                        let isToday = cellDay == today
+                        let todoCount = store.count(on: cellDay)
                         Button {
                             openDay(cellDay)
                         } label: {
                             VStack(spacing: 1) {
                                 Text("\(cellDay.day)")
-                                    .font(.system(size: 10, weight: CalendarTodoLayout.isToday(cellDay) ? .bold : .regular))
-                                    .foregroundStyle(CalendarTodoLayout.isToday(cellDay) ? Color.accentColor : .primary)
+                                    .font(.system(size: 10, weight: isToday ? .bold : .regular))
+                                    .foregroundStyle(isToday ? Color.accentColor : .primary)
                                 Circle()
-                                    .fill(store.count(on: cellDay) > 0 ? Color.accentColor : .clear)
+                                    .fill(todoCount > 0 ? Color.accentColor : .clear)
                                     .frame(width: 3, height: 3)
                             }
                             .frame(maxWidth: .infinity, minHeight: 22)
                         }
                         .buttonStyle(.plain)
-                        .help(store.count(on: cellDay) == 1 ? L10n.string("1 Todo") : L10n.string("\(store.count(on: cellDay)) Todos"))
+                        .help(todoCount == 1 ? L10n.string("1 Todo") : L10n.string("\(todoCount) Todos"))
                     } else {
                         Color.clear.frame(minHeight: 22)
                     }
@@ -656,280 +598,5 @@ private struct CalendarTodoMiniMonth: View {
             }
         }
         .padding(4)
-    }
-}
-
-private struct CalendarTodoTaskButton<Label: View>: View {
-    let todo: CalendarTodo
-    @ObservedObject var store: CalendarTodoStore
-    private let label: Label
-
-    @State private var isEditing = false
-
-    init(
-        todo: CalendarTodo,
-        store: CalendarTodoStore,
-        @ViewBuilder label: () -> Label
-    ) {
-        self.todo = todo
-        self.store = store
-        self.label = label()
-    }
-
-    var body: some View {
-        Button {
-            isEditing = true
-        } label: {
-            label
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .popover(
-            isPresented: $isEditing,
-            attachmentAnchor: .rect(.bounds),
-            arrowEdge: .trailing
-        ) {
-            CalendarTodoEditView(
-                todo: todo,
-                save: { title, notes, day in
-                    store.update(todo, title: title, notes: notes, day: day)
-                },
-                delete: { store.delete(todo) }
-            )
-        }
-    }
-}
-
-private struct CalendarTodoEditView: View {
-    let todo: CalendarTodo
-    let save: (String, String, CalendarTodoDay) -> Bool
-    let delete: () -> Bool
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var title: String
-    @State private var notes: String
-    @State private var date: Date
-    @State private var isConfirmingDelete = false
-    @FocusState private var isTitleFocused: Bool
-
-    init(
-        todo: CalendarTodo,
-        save: @escaping (String, String, CalendarTodoDay) -> Bool,
-        delete: @escaping () -> Bool
-    ) {
-        self.todo = todo
-        self.save = save
-        self.delete = delete
-        _title = State(initialValue: todo.title)
-        _notes = State(initialValue: todo.notes)
-        _date = State(initialValue: todo.day.date() ?? Date())
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(L10n.string("Edit task"))
-                    .font(.system(size: 17, weight: .semibold))
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(20)
-
-            Rectangle()
-                .fill(Color.primary.opacity(0.08))
-                .frame(height: 1)
-
-            VStack(alignment: .leading, spacing: 14) {
-                CalendarTodoFieldLabel(title: L10n.string("Title"), systemImage: "text.cursor")
-
-                TextField(L10n.string("Task title"), text: $title)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 14, weight: .medium))
-                    .padding(.horizontal, 12)
-                    .frame(height: 40)
-                    .background(CalendarTodoFormStyle.fieldBackground)
-                    .overlay(CalendarTodoFormStyle.fieldBorder)
-                    .focused($isTitleFocused)
-
-                CalendarTodoFieldLabel(title: L10n.string("Content"), systemImage: "text.alignleft")
-
-                CalendarTodoNotesEditor(text: $notes, placeholder: L10n.string("Add details"))
-                    .frame(height: 112)
-
-                CalendarTodoFieldLabel(title: L10n.string("Date"), systemImage: "calendar")
-
-                HStack {
-                    DatePicker(L10n.string("Date"), selection: $date, displayedComponents: .date)
-                        .labelsHidden()
-                    Spacer()
-                }
-                .padding(.horizontal, 12)
-                .frame(height: 40)
-                .background(CalendarTodoFormStyle.fieldBackground)
-                .overlay(CalendarTodoFormStyle.fieldBorder)
-            }
-            .padding(20)
-
-            HStack(spacing: 8) {
-                Button {
-                    isConfirmingDelete = true
-                } label: {
-                    Label(L10n.string("Delete task"), systemImage: "trash")
-                }
-                .buttonStyle(CalendarTodoFormButtonStyle(isDestructive: true))
-
-                Spacer()
-
-                Button {
-                    if save(title, notes, CalendarTodoDay(date)) {
-                        dismiss()
-                    }
-                } label: {
-                    Label(L10n.string("Save changes"), systemImage: "checkmark")
-                }
-                .buttonStyle(CalendarTodoFormButtonStyle(isPrimary: true))
-                .keyboardShortcut(.defaultAction)
-                .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 20)
-        }
-        .frame(width: 440)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .onAppear {
-            isTitleFocused = true
-        }
-        .onExitCommand {
-            dismiss()
-        }
-        .alert(L10n.string("Delete Todo?"), isPresented: $isConfirmingDelete) {
-            Button(L10n.string("Delete"), role: .destructive) {
-                if delete() {
-                    dismiss()
-                }
-            }
-            Button(L10n.string("Keep Task"), role: .cancel) {}
-        } message: {
-            Text(L10n.string("\"\(todo.title)\" will be permanently deleted."))
-        }
-    }
-}
-
-private struct CalendarTodoFieldLabel: View {
-    let title: String
-    let systemImage: String
-
-    var body: some View {
-        Label(title, systemImage: systemImage)
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(.secondary)
-    }
-}
-
-private struct CalendarTodoNotesEditor: View {
-    @Binding var text: String
-    let placeholder: String
-
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            if text.isEmpty {
-                Text(placeholder)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.tertiary)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 10)
-                    .allowsHitTesting(false)
-            }
-
-            TextEditor(text: $text)
-                .font(.system(size: 13))
-                .scrollContentBackground(.hidden)
-                .padding(5)
-        }
-        .background(CalendarTodoFormStyle.fieldBackground)
-        .overlay(CalendarTodoFormStyle.fieldBorder)
-    }
-}
-
-private enum CalendarTodoFormStyle {
-    static var fieldBackground: some View {
-        RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .fill(Color.primary.opacity(0.045))
-    }
-
-    static var fieldBorder: some View {
-        RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
-            .allowsHitTesting(false)
-    }
-}
-
-private struct CalendarTodoToolbarControlStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 12, weight: .medium))
-            .padding(.horizontal, 10)
-            .frame(height: 28)
-            .background {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color.primary.opacity(configuration.isPressed ? 0.10 : 0.05))
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-            }
-    }
-}
-
-private struct CalendarTodoSelectionRowStyle: ButtonStyle {
-    let isSelected: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-            .background {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? Color.accentColor.opacity(0.12)
-                            : Color.primary.opacity(configuration.isPressed ? 0.06 : 0)
-                    )
-            }
-    }
-}
-
-private struct CalendarTodoFormButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-    var isPrimary = false
-    var isDestructive = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(
-                isPrimary ? Color.white : (isDestructive ? Color.red : Color.primary)
-            )
-            .padding(.horizontal, 12)
-            .frame(minHeight: 34)
-            .background {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(
-                        isPrimary
-                            ? Color.accentColor.opacity(configuration.isPressed ? 0.78 : 1)
-                            : isDestructive
-                                ? Color.red.opacity(configuration.isPressed ? 0.13 : 0.07)
-                                : Color.primary.opacity(configuration.isPressed ? 0.09 : 0.05)
-                    )
-            }
-            .overlay {
-                if !isPrimary {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(
-                            isDestructive ? Color.red.opacity(0.16) : Color.primary.opacity(0.08),
-                            lineWidth: 1
-                        )
-                }
-            }
-            .opacity(isEnabled ? (configuration.isPressed ? 0.88 : 1) : 0.38)
     }
 }

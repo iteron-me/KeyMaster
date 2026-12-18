@@ -1,10 +1,10 @@
 import Foundation
+import OSLog
+
+private let appStateLogger = Logger(subsystem: "app.keymaster.mac", category: "AppState")
 
 @MainActor
 final class AppState: ObservableObject {
-    private static let isInstalledAppDiscoveryEnabled = true
-
-    private(set) var selectedKey: KeyboardKey?
     @Published private(set) var activeModifiers: Set<ModifierKey> = []
     @Published private(set) var activeModifierKeyCodes: Set<Int> = []
     @Published private(set) var rules: [KeyRule] = [] {
@@ -16,47 +16,62 @@ final class AppState: ObservableObject {
     @Published private(set) var actionHistory = KeyActionHistory()
     @Published private(set) var isEngineRunning = false
     @Published private(set) var permissionStatus = PermissionStatus()
-    @Published private(set) var rulePersistenceErrorMessage: String?
 
-    private let permissionService = PermissionService()
-    private let keyboardEngine = KeyboardEventEngine()
-    private let modifierLayerMonitor = ModifierLayerMonitor()
+    private let permissionService: any PermissionChecking
+    private let keyboardEngine: any KeyboardEngineControlling
+    private let modifierLayerMonitor: any ModifierMonitoring
     private let ruleStore: KeyRuleStore
     private let appDiscovery: @Sendable () -> [InstalledApp]
     private var rulesByShortcut: [ShortcutKey: KeyRule] = [:]
     private var rulesByKeyCode: [Int: [KeyRule]] = [:]
     private var installedAppsReloadTask: Task<Void, Never>?
     private var isReloadingInstalledApps = false
+    private var needsForcedAppsReload = false
     private var hasLoadedInstalledApps = false
     private var isShortcutCaptureActive = false
 
     init(
         ruleStore: KeyRuleStore = FileKeyRuleStore(),
+        permissionService: any PermissionChecking = PermissionService(),
+        keyboardEngine: any KeyboardEngineControlling = KeyboardEventEngine(),
+        modifierLayerMonitor: any ModifierMonitoring = ModifierLayerMonitor(),
         appDiscovery: @escaping @Sendable () -> [InstalledApp] = {
             AppDiscoveryService().installedApps()
         },
         loadsInstalledAppsOnInit: Bool = true
     ) {
         self.ruleStore = ruleStore
+        self.permissionService = permissionService
+        self.keyboardEngine = keyboardEngine
+        self.modifierLayerMonitor = modifierLayerMonitor
         self.appDiscovery = appDiscovery
         loadPersistedRules()
         loadActionHistory()
         refreshPermissions()
-        modifierLayerMonitor.start { [weak self] snapshot in
-            self?.setActiveModifierSnapshot(snapshot)
-        }
 
-        if loadsInstalledAppsOnInit, Self.isInstalledAppDiscoveryEnabled {
+        if loadsInstalledAppsOnInit {
             reloadInstalledApps()
         }
     }
 
-    func select(_ key: KeyboardKey) {
-        selectedKey = key
+    deinit {
+        installedAppsReloadTask?.cancel()
+        keyboardEngine.stop()
+        Task { @MainActor [modifierLayerMonitor] in
+            modifierLayerMonitor.stop()
+        }
     }
 
-    func rule(for key: KeyboardKey) -> KeyRule? {
-        rule(for: key, modifiers: activeModifiers)
+    func setPanelVisible(_ isVisible: Bool) {
+        if isVisible {
+            guard !modifierLayerMonitor.isRunning else { return }
+            modifierLayerMonitor.start { [weak self] snapshot in
+                self?.setActiveModifierSnapshot(snapshot)
+            }
+        } else {
+            modifierLayerMonitor.stop()
+            setActiveModifierSnapshot(ModifierSnapshot(modifiers: [], keyCodes: []))
+        }
     }
 
     func rule(for key: KeyboardKey, modifiers: Set<ModifierKey>) -> KeyRule? {
@@ -64,7 +79,7 @@ final class AppState: ObservableObject {
     }
 
     func rule(for trigger: KeyTrigger) -> KeyRule? {
-        rulesByShortcut[ShortcutKey(modifiers: trigger.modifiers, keyCode: trigger.keyCode)]
+        rulesByShortcut[trigger.shortcutKey]
     }
 
     func rules(for key: KeyboardKey) -> [KeyRule] {
@@ -83,10 +98,6 @@ final class AppState: ObservableObject {
         return rule(for: key, modifiers: activeModifiers).map { [$0] } ?? []
     }
 
-    func saveRule(for key: KeyboardKey, action: KeyAction) {
-        saveRule(for: key, modifiers: activeModifiers, action: action)
-    }
-
     func saveRule(for key: KeyboardKey, modifiers: Set<ModifierKey>, action: KeyAction) {
         saveRule(trigger: trigger(for: key, modifiers: modifiers), action: action)
     }
@@ -94,22 +105,24 @@ final class AppState: ObservableObject {
     func saveRule(trigger: KeyTrigger, action: KeyAction) {
         recordHistory(for: action)
 
-        if let index = rules.firstIndex(where: { $0.trigger == trigger }) {
+        let key = trigger.shortcutKey
+        if let index = rules.firstIndex(where: { $0.trigger.shortcutKey == key }) {
+            rules[index].trigger = trigger
             rules[index].name = trigger.displayTitle
             rules[index].action = action
             rules[index].updatedAt = Date()
-            persistRules()
-            syncKeyboardEngine()
-            return
+            let keptID = rules[index].id
+            rules.removeAll { $0.trigger.shortcutKey == key && $0.id != keptID }
+        } else {
+            rules.append(
+                KeyRule(
+                    name: trigger.displayTitle,
+                    trigger: trigger,
+                    action: action
+                )
+            )
         }
 
-        rules.append(
-            KeyRule(
-                name: trigger.displayTitle,
-                trigger: trigger,
-                action: action
-            )
-        )
         persistRules()
         syncKeyboardEngine()
     }
@@ -123,25 +136,9 @@ final class AppState: ObservableObject {
         syncKeyboardEngine()
     }
 
-    func saveRule(for key: KeyboardKey, webHistoryItem item: WebActionHistoryItem) {
-        saveRule(for: key, modifiers: activeModifiers, action: .openURL(name: item.name, url: item.url))
-    }
-
-    func saveRule(for key: KeyboardKey, commandHistoryItem item: CommandActionHistoryItem) {
-        saveRule(for: key, modifiers: activeModifiers, action: .runCommand(name: item.name, command: item.command))
-    }
-
-    func saveRule(for key: KeyboardKey, keyStroke: KeyStroke) {
-        saveRule(for: key, modifiers: activeModifiers, action: .sendKeyStroke(keyStroke))
-    }
-
-    func deleteRule(for key: KeyboardKey) {
-        deleteRule(for: key, modifiers: activeModifiers)
-    }
-
     func deleteRule(for key: KeyboardKey, modifiers: Set<ModifierKey>) {
-        let trigger = trigger(for: key, modifiers: modifiers)
-        rules.removeAll { $0.trigger == trigger }
+        let shortcutKey = ShortcutKey(modifiers: modifiers, keyCode: key.keyCode)
+        rules.removeAll { $0.trigger.shortcutKey == shortcutKey }
         persistRules()
         syncKeyboardEngine()
     }
@@ -154,7 +151,6 @@ final class AppState: ObservableObject {
 
     func deleteWebHistoryItem(_ item: WebActionHistoryItem) {
         var updatedHistory = actionHistory
-
         guard updatedHistory.delete(item) else {
             return
         }
@@ -165,7 +161,6 @@ final class AppState: ObservableObject {
 
     func deleteCommandHistoryItem(_ item: CommandActionHistoryItem) {
         var updatedHistory = actionHistory
-
         guard updatedHistory.delete(item) else {
             return
         }
@@ -174,34 +169,38 @@ final class AppState: ObservableObject {
         persistActionHistory()
     }
 
-    func setLauncherKey(_ key: LauncherKey) {
-        syncKeyboardEngine()
-    }
-
     func setActiveModifiers(_ modifiers: Set<ModifierKey>) {
-        activeModifiers = modifiers
-        activeModifierKeyCodes = []
+        if activeModifiers != modifiers {
+            activeModifiers = modifiers
+        }
+        if !activeModifierKeyCodes.isEmpty {
+            activeModifierKeyCodes = []
+        }
     }
 
     func setActiveModifierSnapshot(_ snapshot: ModifierSnapshot) {
-        activeModifiers = snapshot.modifiers
-        activeModifierKeyCodes = snapshot.keyCodes
+        if activeModifiers != snapshot.modifiers {
+            activeModifiers = snapshot.modifiers
+        }
+        if activeModifierKeyCodes != snapshot.keyCodes {
+            activeModifierKeyCodes = snapshot.keyCodes
+        }
     }
 
     func reloadInstalledApps(force: Bool = false) {
-        guard Self.isInstalledAppDiscoveryEnabled else {
-            return
-        }
-
         guard force || !hasLoadedInstalledApps else {
             return
         }
 
-        guard !isReloadingInstalledApps else {
+        if isReloadingInstalledApps {
+            if force {
+                needsForcedAppsReload = true
+            }
             return
         }
 
         isReloadingInstalledApps = true
+        needsForcedAppsReload = false
         let appDiscovery = appDiscovery
 
         installedAppsReloadTask = Task.detached(priority: .utility) { [weak self] in
@@ -220,13 +219,20 @@ final class AppState: ObservableObject {
                     self.installedApps = apps
                     self.hasLoadedInstalledApps = true
                 }
+
+                if self.needsForcedAppsReload {
+                    self.needsForcedAppsReload = false
+                    self.reloadInstalledApps(force: true)
+                }
             }
         }
     }
 
     func refreshPermissions() {
-        permissionStatus = permissionService.currentStatus()
-
+        let latest = permissionService.currentStatus()
+        if permissionStatus != latest {
+            permissionStatus = latest
+        }
         syncKeyboardEngine()
     }
 
@@ -258,7 +264,7 @@ final class AppState: ObservableObject {
             let replacementError = ConfigurationReplacementError.persistenceFailed(
                 reason: error.localizedDescription
             )
-            rulePersistenceErrorMessage = replacementError.localizedDescription
+            appStateLogger.error("\(replacementError.localizedDescription, privacy: .public)")
             throw replacementError
         }
 
@@ -270,99 +276,119 @@ final class AppState: ObservableObject {
                 try ruleStore.saveActionHistory(previousActionHistory)
             } catch {
                 let replacementError = ConfigurationReplacementError.rollbackFailed
-                rulePersistenceErrorMessage = replacementError.localizedDescription
+                appStateLogger.error("\(replacementError.localizedDescription, privacy: .public)")
                 throw replacementError
             }
 
             let replacementError = ConfigurationReplacementError.persistenceFailed(
                 reason: error.localizedDescription
             )
-            rulePersistenceErrorMessage = replacementError.localizedDescription
+            appStateLogger.error("\(replacementError.localizedDescription, privacy: .public)")
             throw replacementError
         }
 
         rules = importedRules
         actionHistory = configuration.actionHistory
-        rulePersistenceErrorMessage = nil
         syncKeyboardEngine()
     }
 
     private func syncKeyboardEngine() {
-        guard permissionStatus.canRunShortcutEngine, !isShortcutCaptureActive else {
-            keyboardEngine.stop()
-            isEngineRunning = false
+        let shouldRun = permissionStatus.canRunShortcutEngine
+            && !isShortcutCaptureActive
+            && rules.contains(where: \.isEnabled)
+
+        guard shouldRun else {
+            if keyboardEngine.isRunning {
+                keyboardEngine.stop()
+            }
+            if isEngineRunning {
+                isEngineRunning = false
+            }
             return
         }
 
-        guard rules.contains(where: \.isEnabled) else {
-            keyboardEngine.stop()
-            isEngineRunning = false
-            return
+        if keyboardEngine.isRunning {
+            keyboardEngine.updateRules(rules)
+        } else {
+            keyboardEngine.start(rules: rules)
         }
 
-        keyboardEngine.stop()
-        keyboardEngine.start(rules: rules)
-        isEngineRunning = keyboardEngine.isRunning
+        let running = keyboardEngine.isRunning
+        if isEngineRunning != running {
+            isEngineRunning = running
+        }
     }
 
     private func loadPersistedRules() {
         do {
             var didMigrateRules = false
-            rules = try ruleStore.loadRules().map { rule in
-                var rule = rule
+            var deduplicated: [KeyRule] = []
+            var indexByShortcut: [ShortcutKey: Int] = [:]
+
+            for var rule in try ruleStore.loadRules() {
                 rule.name = rule.trigger.displayTitle
                 if rule.action.isLegacyLockScreenCommand {
                     rule.action = .lockScreen
                     rule.updatedAt = Date()
                     didMigrateRules = true
                 }
-                return rule
+
+                let key = rule.trigger.shortcutKey
+                if let existingIndex = indexByShortcut[key] {
+                    deduplicated[existingIndex] = rule
+                    didMigrateRules = true
+                } else {
+                    indexByShortcut[key] = deduplicated.count
+                    deduplicated.append(rule)
+                }
             }
-            rulePersistenceErrorMessage = nil
+
+            rules = deduplicated
             if didMigrateRules {
                 persistRules()
             }
         } catch {
             rules = []
-            rulePersistenceErrorMessage = error.localizedDescription
+            appStateLogger.error("Failed to load persisted rules: \(error.localizedDescription, privacy: .public)")
         }
     }
 
     private func loadActionHistory() {
         do {
             var loadedHistory = try ruleStore.loadActionHistory()
+            var didChange = false
 
             for rule in rules {
-                _ = loadedHistory.record(rule.action)
+                if loadedHistory.ensureRecorded(rule.action) {
+                    didChange = true
+                }
             }
 
-            _ = loadedHistory.removeLegacyCommandPresets()
-            actionHistory = loadedHistory
-            rulePersistenceErrorMessage = nil
+            if loadedHistory.removeLegacyCommandPresets() {
+                didChange = true
+            }
 
-            do {
+            actionHistory = loadedHistory
+
+            if didChange {
                 try ruleStore.saveActionHistory(loadedHistory)
-            } catch {
-                rulePersistenceErrorMessage = error.localizedDescription
             }
         } catch {
             actionHistory = KeyActionHistory()
-            rulePersistenceErrorMessage = error.localizedDescription
+            appStateLogger.error("Failed to load action history: \(error.localizedDescription, privacy: .public)")
         }
     }
 
     private func persistRules() {
         do {
             try ruleStore.saveRules(rules)
-            rulePersistenceErrorMessage = nil
         } catch {
-            rulePersistenceErrorMessage = error.localizedDescription
+            appStateLogger.error("Failed to persist rules: \(error.localizedDescription, privacy: .public)")
         }
     }
 
     private func recordHistory(for action: KeyAction) {
         var updatedHistory = actionHistory
-
         guard updatedHistory.record(action) else {
             return
         }
@@ -374,9 +400,8 @@ final class AppState: ObservableObject {
     private func persistActionHistory() {
         do {
             try ruleStore.saveActionHistory(actionHistory)
-            rulePersistenceErrorMessage = nil
         } catch {
-            rulePersistenceErrorMessage = error.localizedDescription
+            appStateLogger.error("Failed to persist action history: \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -390,15 +415,8 @@ final class AppState: ObservableObject {
 
     private func rebuildRuleIndex() {
         rulesByShortcut = Dictionary(
-            uniqueKeysWithValues: rules.map {
-                (
-                    ShortcutKey(
-                        modifiers: $0.trigger.modifiers,
-                        keyCode: $0.trigger.keyCode
-                    ),
-                    $0
-                )
-            }
+            rules.map { ($0.trigger.shortcutKey, $0) },
+            uniquingKeysWith: { _, newValue in newValue }
         )
         rulesByKeyCode = Dictionary(grouping: rules.sorted { lhs, rhs in
             if lhs.trigger.modifiers.count != rhs.trigger.modifiers.count {
@@ -410,18 +428,6 @@ final class AppState: ObservableObject {
             rule.trigger.keyCode
         }
     }
-
-    deinit {
-        installedAppsReloadTask?.cancel()
-        Task { @MainActor [modifierLayerMonitor] in
-            modifierLayerMonitor.stop()
-        }
-    }
-}
-
-private struct ShortcutKey: Hashable {
-    let modifiers: Set<ModifierKey>
-    let keyCode: Int
 }
 
 private enum ConfigurationReplacementError: LocalizedError {
@@ -444,7 +450,6 @@ private extension KeyAction {
             return false
         }
 
-        return name == CommandActionHistoryItem.lockScreenName
-            && command == CommandActionHistoryItem.legacyLockScreenCommand
+        return CommandActionHistoryItem(name: name, command: command).isLegacyLockScreenPreset
     }
 }

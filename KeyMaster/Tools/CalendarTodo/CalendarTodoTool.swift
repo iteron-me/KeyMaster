@@ -6,6 +6,7 @@ struct CalendarTodoTool: KeyMasterTool {
     var title: String { L10n.string("Calendar Todo") }
     var subtitle: String { L10n.string("Plan tasks by day") }
     let systemImage = "calendar"
+    let menuPlacement: ToolMenuPlacement = .primary
 
     var defaultInvocation: ToolInvocation {
         ToolInvocation(toolID: id, displayName: title)
@@ -27,7 +28,11 @@ final class CalendarTodoWindowController: NSObject, NSWindowDelegate {
     private var hostingController: NSHostingController<AnyView>?
 
     func show() {
+        let wasHidden = window == nil || window?.isVisible == false
         let window = window ?? makeWindow()
+        if wasHidden {
+            viewState.refreshTodayIfNeeded()
+        }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
@@ -37,6 +42,7 @@ final class CalendarTodoWindowController: NSObject, NSWindowDelegate {
         guard notification.object as? NSWindow === window else {
             return
         }
+        window?.delegate = nil
         window = nil
         hostingController = nil
     }

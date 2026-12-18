@@ -1,21 +1,10 @@
 import Foundation
 
-struct ToolInvocation: Codable, Equatable, Hashable {
+struct ToolInvocation: Codable, Equatable, Hashable, Sendable {
     var toolID: String
     var displayName: String
     var localizedDisplayName: String {
-        if let operation = WindowManagementOperation(invocation: self) {
-            return operation.title
-        }
-        switch toolID {
-        case ScreenshotAreaTool().id: return ScreenshotAreaTool().title
-        case PomodoroTool().id: return PomodoroTool().title
-        case CalendarTodoTool().id: return CalendarTodoTool().title
-        case ScreenNavigationTool().id: return ScreenNavigationTool().title
-        case ApplicationCommandPaletteTool().id: return ApplicationCommandPaletteTool().title
-        case ActionPaletteTool().id: return ActionPaletteTool().title
-        default: return displayName
-        }
+        ToolRegistry.localizedDisplayName(for: self)
     }
 
     var configuration: ToolConfigurationPayload
@@ -34,7 +23,7 @@ struct ToolInvocation: Codable, Equatable, Hashable {
     }
 }
 
-struct ToolConfigurationPayload: Codable, Equatable, Hashable {
+struct ToolConfigurationPayload: Codable, Equatable, Hashable, Sendable {
     var values: [String: ToolConfigurationValue]
 
     init(values: [String: ToolConfigurationValue] = [:]) {
@@ -44,7 +33,7 @@ struct ToolConfigurationPayload: Codable, Equatable, Hashable {
     static let empty = ToolConfigurationPayload()
 }
 
-enum ToolConfigurationValue: Codable, Equatable, Hashable {
+enum ToolConfigurationValue: Codable, Equatable, Hashable, Sendable {
     case string(String)
     case bool(Bool)
     case int(Int)

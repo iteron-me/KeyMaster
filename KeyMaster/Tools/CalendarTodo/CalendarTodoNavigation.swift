@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 enum CalendarTodoViewMode: String, CaseIterable, Identifiable {
     case day
@@ -31,7 +32,39 @@ enum CalendarTodoViewMode: String, CaseIterable, Identifiable {
 final class CalendarTodoViewState: ObservableObject {
     @Published var viewMode: CalendarTodoViewMode = .month
     @Published private(set) var selectedDay = CalendarTodoDay(Date())
+    @Published private(set) var today = CalendarTodoDay(Date())
     @Published private(set) var focusRequest = UUID()
+
+    private nonisolated(unsafe) var dayChangeObserver: NSObjectProtocol?
+
+    init() {
+        dayChangeObserver = NotificationCenter.default.addObserver(
+            forName: .NSCalendarDayChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshTodayIfNeeded()
+            }
+        }
+    }
+
+    deinit {
+        if let dayChangeObserver {
+            NotificationCenter.default.removeObserver(dayChangeObserver)
+        }
+    }
+
+    func refreshTodayIfNeeded() {
+        let currentToday = CalendarTodoDay(Date())
+        if today != currentToday {
+            let wasViewingPreviousToday = selectedDay == today
+            today = currentToday
+            if wasViewingPreviousToday {
+                selectedDay = currentToday
+            }
+        }
+    }
 
     func move(_ direction: Int) {
         guard let date = selectedDay.date() else {
@@ -133,22 +166,13 @@ enum CalendarTodoLayout {
 
         switch mode {
         case .day:
-            let formatter = DateFormatter()
-            formatter.calendar = .calendarTodo
-            formatter.locale = LanguageSettings.shared.language.locale
-            formatter.dateStyle = .full
-            return formatter.string(from: date)
+            return fullDateFormatter(for: LanguageSettings.shared.language).string(from: date)
         case .week:
             let dates = week(containing: day).compactMap { $0.date() }
             guard let start = dates.first, let end = dates.last else {
                 return L10n.string("Week")
             }
-            let formatter = DateIntervalFormatter()
-            formatter.calendar = .calendarTodo
-            formatter.locale = LanguageSettings.shared.language.locale
-            formatter.dateStyle = .medium
-            formatter.timeStyle = .none
-            return formatter.string(from: start, to: end)
+            return weekIntervalFormatter(for: LanguageSettings.shared.language).string(from: start, to: end)
         case .month:
             return formatted(date, template: "LLLL yyyy")
         case .year:
@@ -197,11 +221,59 @@ enum CalendarTodoLayout {
         return result
     }
 
+    private final class FormatterCache: @unchecked Sendable {
+        var templateFormatters: [String: DateFormatter] = [:]
+        var fullDateFormatters: [AppLanguage: DateFormatter] = [:]
+        var intervalFormatters: [AppLanguage: DateIntervalFormatter] = [:]
+    }
+
+    private static let formatterCache = Mutex(FormatterCache())
+
+    private static func fullDateFormatter(for language: AppLanguage) -> DateFormatter {
+        formatterCache.withLock { cache in
+            if let cached = cache.fullDateFormatters[language] {
+                return cached
+            }
+            let formatter = DateFormatter()
+            formatter.calendar = .calendarTodo
+            formatter.locale = language.locale
+            formatter.dateStyle = .full
+            cache.fullDateFormatters[language] = formatter
+            return formatter
+        }
+    }
+
+    private static func weekIntervalFormatter(for language: AppLanguage) -> DateIntervalFormatter {
+        formatterCache.withLock { cache in
+            if let cached = cache.intervalFormatters[language] {
+                return cached
+            }
+            let formatter = DateIntervalFormatter()
+            formatter.calendar = .calendarTodo
+            formatter.locale = language.locale
+            formatter.dateStyle = .medium
+            formatter.timeStyle = .none
+            cache.intervalFormatters[language] = formatter
+            return formatter
+        }
+    }
+
     private static func formatted(_ date: Date, template: String) -> String {
-        let formatter = DateFormatter()
-        formatter.calendar = .calendarTodo
-        formatter.locale = LanguageSettings.shared.language.locale
-        formatter.setLocalizedDateFormatFromTemplate(template)
-        return formatter.string(from: date)
+        let language = LanguageSettings.shared.language
+        let key = "\(language.rawValue)|\(template)"
+        return formatterCache.withLock { cache in
+            let formatter: DateFormatter
+            if let cached = cache.templateFormatters[key] {
+                formatter = cached
+            } else {
+                let created = DateFormatter()
+                created.calendar = .calendarTodo
+                created.locale = language.locale
+                created.setLocalizedDateFormatFromTemplate(template)
+                cache.templateFormatters[key] = created
+                formatter = created
+            }
+            return formatter.string(from: date)
+        }
     }
 }

@@ -103,6 +103,9 @@ final class ScreenshotPinController {
 
         if wasSelected {
             selectedPinID = pins.last?.id
+            if let nextWindow = pins.last?.window {
+                nextWindow.makeKey()
+            }
         }
 
         updateSelection()

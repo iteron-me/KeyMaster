@@ -314,10 +314,10 @@ struct ConfigurationArchiveService {
     }
 
     private func validate(_ rules: [ConfigurationRule]) throws {
-        var shortcuts = Set<ConfigurationShortcut>()
+        var shortcuts = Set<ShortcutKey>()
 
         for rule in rules {
-            let shortcut = ConfigurationShortcut(
+            let shortcut = ShortcutKey(
                 modifiers: rule.modifiers,
                 keyCode: rule.keyCode
             )
@@ -342,9 +342,4 @@ private struct ConfigurationArchive: Codable {
 
 private struct FormatVersionProbe: Decodable {
     let version: Int
-}
-
-private struct ConfigurationShortcut: Hashable {
-    let modifiers: Set<ModifierKey>
-    let keyCode: Int
 }

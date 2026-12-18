@@ -94,11 +94,29 @@ enum KeyCatalog {
 
     static let defaultKeys = defaultRows.flatMap { $0 }
 
-    static func displayName(forKeyCode keyCode: Int) -> String {
-        if let key = defaultKeys.first(where: { $0.keyCode == keyCode }) {
-            return key.label
+    private static let displayNamesByKeyCode: [Int: String] = {
+        var map: [Int: String] = [
+            50: "`",
+            62: "control",
+            76: "enter",
+            115: "home",
+            116: "page up",
+            117: "fwd delete",
+            119: "end",
+            121: "page down",
+            122: "F1", 120: "F2", 99: "F3", 118: "F4",
+            96: "F5", 97: "F6", 98: "F7", 100: "F8",
+            101: "F9", 109: "F10", 103: "F11", 111: "F12",
+            105: "F13", 107: "F14", 113: "F15", 106: "F16",
+            64: "F17", 79: "F18", 80: "F19", 90: "F20"
+        ]
+        for key in defaultKeys {
+            map[key.keyCode] = key.label
         }
+        return map
+    }()
 
-        return "Key \(keyCode)"
+    static func displayName(forKeyCode keyCode: Int) -> String {
+        displayNamesByKeyCode[keyCode] ?? "Key \(keyCode)"
     }
 }

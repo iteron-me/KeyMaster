@@ -3,7 +3,6 @@ import SwiftUI
 enum FrostedGlassStyle {
     static let windowRadius: CGFloat = 28
     static let panelRadius: CGFloat = 22
-    static let controlRadius: CGFloat = 18
     static let keyRadius: CGFloat = 10
 }
 
@@ -116,15 +115,6 @@ struct KeyboardKeySurfaceModifier: ViewModifier {
             .scaleEffect(isPressed ? 0.985 : (isHovered ? 1.012 : 1))
             .animation(.easeOut(duration: 0.12), value: isHovered)
             .animation(.easeOut(duration: 0.08), value: isPressed)
-    }
-}
-
-struct FrostedGlassGroup<Content: View>: View {
-    let spacing: CGFloat?
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        content()
     }
 }
 

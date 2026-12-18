@@ -2,6 +2,9 @@ import AppKit
 import CoreGraphics
 import CoreServices
 import Foundation
+import OSLog
+
+private let actionLogger = Logger(subsystem: "app.keymaster.mac", category: "ActionDispatcher")
 
 @MainActor
 final class ActionDispatcher {
@@ -14,9 +17,7 @@ final class ActionDispatcher {
     }
 
     func perform(_ rule: KeyRule) {
-        let action = rule.action
-
-        switch action {
+        switch rule.action {
         case .openApp(let bundleIdentifier, _):
             AppLauncher.open(bundleIdentifier: bundleIdentifier)
         case .openURL(_, let value):
@@ -28,13 +29,13 @@ final class ActionDispatcher {
                 do {
                     try await toolRegistry.run(invocation)
                 } catch {
-                    assertionFailure("Failed to run tool: \(error)")
+                    actionLogger.error("Failed to run tool \(invocation.toolID, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 }
             }
         case .sendKeyStroke(let keyStroke):
             KeyStrokeSender.send(keyStroke, sourceModifiers: rule.trigger.modifiers)
         case .lockScreen:
-            KeyStrokeSender.send(.systemLockScreen, sourceModifiers: rule.trigger.modifiers)
+            KeyStrokeSender.send(.systemLockScreen, sourceModifiers: rule.trigger.modifiers, restoresSourceModifiers: false)
         }
     }
 }
@@ -48,17 +49,22 @@ extension KeyStroke {
 }
 
 enum KeyStrokeSender {
-    static func send(_ keyStroke: KeyStroke, sourceModifiers: Set<ModifierKey>) {
-        let source = CGEventSource(stateID: .hidSystemState)
-        let releasedSourceModifiers = sourceModifiers.subtracting(keyStroke.modifiers)
-        let pressedTargetModifiers = keyStroke.modifiers.subtracting(sourceModifiers)
-        var currentModifiers = sourceModifiers
+    static func send(
+        _ keyStroke: KeyStroke,
+        sourceModifiers: Set<ModifierKey>,
+        restoresSourceModifiers: Bool = true
+    ) {
+        let source = CGEventSource(stateID: .privateState)
+        let physicalBefore = liveModifiers()
+        let activeSourceModifiers = sourceModifiers.intersection(physicalBefore)
+        let releasedSourceModifiers = activeSourceModifiers.subtracting(keyStroke.modifiers)
+        let pressedTargetModifiers = keyStroke.modifiers.subtracting(activeSourceModifiers)
+        var currentModifiers = activeSourceModifiers
 
         for modifier in releasedSourceModifiers.sortedForDisplay.reversed() {
             currentModifiers.remove(modifier)
-            post(
+            postFlagsChanged(
                 keyCode: keyCode(for: modifier),
-                keyDown: false,
                 flags: cgFlags(for: currentModifiers),
                 source: source
             )
@@ -66,49 +72,48 @@ enum KeyStrokeSender {
 
         for modifier in pressedTargetModifiers.sortedForDisplay {
             currentModifiers.insert(modifier)
-            post(
+            postFlagsChanged(
                 keyCode: keyCode(for: modifier),
-                keyDown: true,
                 flags: cgFlags(for: currentModifiers),
                 source: source
             )
         }
 
         let targetFlags = cgFlags(for: currentModifiers)
-        post(keyCode: keyStroke.keyCode, keyDown: true, flags: targetFlags, source: source)
-        post(keyCode: keyStroke.keyCode, keyDown: false, flags: targetFlags, source: source)
+        postKey(keyCode: keyStroke.keyCode, keyDown: true, flags: targetFlags, source: source)
+        postKey(keyCode: keyStroke.keyCode, keyDown: false, flags: targetFlags, source: source)
 
         for modifier in pressedTargetModifiers.sortedForDisplay.reversed() {
             currentModifiers.remove(modifier)
-            post(
+            postFlagsChanged(
                 keyCode: keyCode(for: modifier),
-                keyDown: false,
                 flags: cgFlags(for: currentModifiers),
                 source: source
             )
         }
 
-        for modifier in releasedSourceModifiers.sortedForDisplay {
+        guard restoresSourceModifiers, !releasedSourceModifiers.isEmpty else {
+            return
+        }
+
+        // Only restore modifiers that are still physically held to prevent stuck modifier state.
+        let stillHeld = liveModifiers()
+        for modifier in releasedSourceModifiers.sortedForDisplay where stillHeld.contains(modifier) {
             currentModifiers.insert(modifier)
-            post(
+            postFlagsChanged(
                 keyCode: keyCode(for: modifier),
-                keyDown: true,
                 flags: cgFlags(for: currentModifiers),
                 source: source
             )
         }
     }
 
-    private static func post(
-        keyCode: Int?,
+    private static func postKey(
+        keyCode: Int,
         keyDown: Bool,
         flags: CGEventFlags,
         source: CGEventSource?
     ) {
-        guard let keyCode else {
-            return
-        }
-
         guard let event = CGEvent(
             keyboardEventSource: source,
             virtualKey: CGKeyCode(keyCode),
@@ -122,38 +127,50 @@ enum KeyStrokeSender {
         event.post(tap: .cghidEventTap)
     }
 
-    private static func keyCode(for modifier: ModifierKey) -> Int? {
+    private static func postFlagsChanged(
+        keyCode: Int,
+        flags: CGEventFlags,
+        source: CGEventSource?
+    ) {
+        guard let event = CGEvent(
+            keyboardEventSource: source,
+            virtualKey: CGKeyCode(keyCode),
+            keyDown: true
+        ) else {
+            return
+        }
+
+        event.type = .flagsChanged
+        event.flags = flags
+        event.setIntegerValueField(.eventSourceUserData, value: KeyboardEventEngine.syntheticEventMarker)
+        event.post(tap: .cghidEventTap)
+    }
+
+    private static func liveModifiers() -> Set<ModifierKey> {
+        let flags = CGEventSource.flagsState(.hidSystemState)
+        var modifiers: Set<ModifierKey> = []
+        if flags.contains(.maskControl) { modifiers.insert(.control) }
+        if flags.contains(.maskAlternate) { modifiers.insert(.option) }
+        if flags.contains(.maskShift) { modifiers.insert(.shift) }
+        if flags.contains(.maskCommand) { modifiers.insert(.command) }
+        return modifiers
+    }
+
+    private static func keyCode(for modifier: ModifierKey) -> Int {
         switch modifier {
-        case .control:
-            59
-        case .option:
-            58
-        case .shift:
-            56
-        case .command:
-            55
+        case .control: 59
+        case .option: 58
+        case .shift: 56
+        case .command: 55
         }
     }
 
     private static func cgFlags(for modifiers: Set<ModifierKey>) -> CGEventFlags {
         var flags: CGEventFlags = []
-
-        if modifiers.contains(.control) {
-            flags.insert(.maskControl)
-        }
-
-        if modifiers.contains(.option) {
-            flags.insert(.maskAlternate)
-        }
-
-        if modifiers.contains(.shift) {
-            flags.insert(.maskShift)
-        }
-
-        if modifiers.contains(.command) {
-            flags.insert(.maskCommand)
-        }
-
+        if modifiers.contains(.control) { flags.insert(.maskControl) }
+        if modifiers.contains(.option) { flags.insert(.maskAlternate) }
+        if modifiers.contains(.shift) { flags.insert(.maskShift) }
+        if modifiers.contains(.command) { flags.insert(.maskCommand) }
         return flags
     }
 }
@@ -199,7 +216,22 @@ private enum AppLauncher {
     }
 
     static func openURL(_ value: String) {
-        guard let url = URL(string: value) else {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return
+        }
+
+        let url: URL?
+        if let direct = URL(string: trimmed), direct.scheme != nil {
+            url = direct
+        } else if let withScheme = URL(string: "https://\(trimmed)"), withScheme.host != nil {
+            url = withScheme
+        } else {
+            url = nil
+        }
+
+        guard let url else {
+            actionLogger.warning("Invalid URL ignored: \(trimmed, privacy: .private)")
             return
         }
 
@@ -251,17 +283,29 @@ private enum AppLauncher {
 
 private enum CommandRunner {
     static func run(_ command: String) {
+        let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return
+        }
+
         Task.detached(priority: .utility) {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-            process.arguments = ["-lc", command]
+            process.arguments = ["-lc", trimmed]
+            process.standardInput = FileHandle.nullDevice
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            process.terminationHandler = { finishedProcess in
+                if finishedProcess.terminationStatus != 0 {
+                    actionLogger.warning("Command exited with status \(finishedProcess.terminationStatus)")
+                }
+            }
 
             do {
                 try process.run()
             } catch {
-                assertionFailure("Failed to run command: \(error)")
+                actionLogger.error("Failed to run command: \(error.localizedDescription, privacy: .public)")
             }
         }
     }
 }
-

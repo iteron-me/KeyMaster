@@ -9,23 +9,17 @@ enum PomodoroPhase: Equatable {
 
     var title: String {
         switch self {
-        case .focus:
-            L10n.string("Focus")
-        case .shortBreak:
-            L10n.string("Short Break")
-        case .longBreak:
-            L10n.string("Long Break")
+        case .focus: L10n.string("Focus")
+        case .shortBreak: L10n.string("Short Break")
+        case .longBreak: L10n.string("Long Break")
         }
     }
 
     var notificationTitle: String {
         switch self {
-        case .focus:
-            L10n.string("Focus Complete")
-        case .shortBreak:
-            L10n.string("Break Complete")
-        case .longBreak:
-            L10n.string("Long Break Complete")
+        case .focus: L10n.string("Focus Complete")
+        case .shortBreak: L10n.string("Break Complete")
+        case .longBreak: L10n.string("Long Break Complete")
         }
     }
 }
@@ -61,14 +55,19 @@ final class PomodoroTimer: ObservableObject {
     @Published private(set) var completedFocusCount = 0
 
     private let configuration: PomodoroConfiguration
-    private var timer: Timer?
+    private nonisolated(unsafe) var timer: Timer?
     private var endDate: Date?
+    private var pausedRemainingInterval: TimeInterval?
     private var focusSessionsInCycle = 0
 
     init(configuration: PomodoroConfiguration = .default) {
         self.configuration = configuration
         remainingSeconds = configuration.focusDuration
         durationSeconds = configuration.focusDuration
+    }
+
+    deinit {
+        timer?.invalidate()
     }
 
     var isActive: Bool {
@@ -84,31 +83,23 @@ final class PomodoroTimer: ObservableObject {
     }
 
     var progressFraction: Double {
-        guard durationSeconds > 0 else {
-            return 0
-        }
-
+        guard durationSeconds > 0 else { return 0 }
         let elapsedSeconds = max(durationSeconds - remainingSeconds, 0)
         return min(max(Double(elapsedSeconds) / Double(durationSeconds), 0), 1)
     }
 
     var primaryActionTitle: String {
         switch mode {
-        case .idle:
-            L10n.string("Start")
-        case .running:
-            L10n.string("Pause")
-        case .paused:
-            L10n.string("Resume")
+        case .idle: L10n.string("Start")
+        case .running: L10n.string("Pause")
+        case .paused: L10n.string("Resume")
         }
     }
 
     var primaryActionSystemImage: String {
         switch mode {
-        case .idle, .paused:
-            "play.fill"
-        case .running:
-            "pause.fill"
+        case .idle, .paused: "play.fill"
+        case .running: "pause.fill"
         }
     }
 
@@ -123,7 +114,7 @@ final class PomodoroTimer: ObservableObject {
         case .idle:
             "timer"
         case .running:
-            phase == .focus ? "timer" : "cup.and.saucer.fill"
+            phase == .shortBreak || phase == .longBreak ? "cup.and.saucer.fill" : "timer"
         }
     }
 
@@ -133,25 +124,18 @@ final class PomodoroTimer: ObservableObject {
 
     private var statusItemPhaseToken: String {
         switch phase {
-        case .focus:
-            "F"
-        case .shortBreak:
-            "B"
-        case .longBreak:
-            "L"
-        case nil:
-            "P"
+        case .focus: "F"
+        case .shortBreak: "B"
+        case .longBreak: "L"
+        case nil: "P"
         }
     }
 
     func togglePrimaryAction() {
         switch mode {
-        case .idle:
-            startFocus()
-        case .running:
-            pause()
-        case .paused:
-            resume()
+        case .idle: startFocus()
+        case .running: pause()
+        case .paused: resume()
         }
     }
 
@@ -160,14 +144,24 @@ final class PomodoroTimer: ObservableObject {
     }
 
     func pause() {
-        guard mode == .running else {
+        guard mode == .running, let endDate else {
             return
         }
 
-        tick()
+        let remaining = endDate.timeIntervalSinceNow
+        if remaining <= 0 {
+            completeCurrentPhase(wasSkipped: false, shouldNotify: true)
+            return
+        }
+
         timer?.invalidate()
         timer = nil
-        endDate = nil
+        self.endDate = nil
+        pausedRemainingInterval = remaining
+        let seconds = max(Int(ceil(remaining)), 1)
+        if remainingSeconds != seconds {
+            remainingSeconds = seconds
+        }
         mode = .paused
     }
 
@@ -176,19 +170,22 @@ final class PomodoroTimer: ObservableObject {
             return
         }
 
+        let interval = pausedRemainingInterval ?? TimeInterval(remainingSeconds)
+        pausedRemainingInterval = nil
         mode = .running
-        endDate = Date().addingTimeInterval(TimeInterval(remainingSeconds))
+        endDate = Date().addingTimeInterval(max(interval, 0.01))
         startTicker()
     }
 
     func skip() {
-        completeCurrentPhase(shouldNotify: false)
+        completeCurrentPhase(wasSkipped: true, shouldNotify: false)
     }
 
     func stop() {
         timer?.invalidate()
         timer = nil
         endDate = nil
+        pausedRemainingInterval = nil
         focusSessionsInCycle = 0
         phase = nil
         mode = .idle
@@ -201,6 +198,7 @@ final class PomodoroTimer: ObservableObject {
 
         timer?.invalidate()
         timer = nil
+        pausedRemainingInterval = nil
 
         self.phase = phase
         durationSeconds = duration
@@ -212,11 +210,12 @@ final class PomodoroTimer: ObservableObject {
 
     private func startTicker() {
         timer?.invalidate()
-        let scheduledTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+        let scheduledTimer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.tick()
             }
         }
+        scheduledTimer.tolerance = 0.1
         RunLoop.main.add(scheduledTimer, forMode: .common)
         timer = scheduledTimer
     }
@@ -226,14 +225,17 @@ final class PomodoroTimer: ObservableObject {
             return
         }
 
-        remainingSeconds = max(Int(ceil(endDate.timeIntervalSinceNow)), 0)
+        let seconds = max(Int(ceil(endDate.timeIntervalSinceNow)), 0)
+        if remainingSeconds != seconds {
+            remainingSeconds = seconds
+        }
 
-        if remainingSeconds <= 0 {
-            completeCurrentPhase(shouldNotify: true)
+        if seconds <= 0 {
+            completeCurrentPhase(wasSkipped: false, shouldNotify: true)
         }
     }
 
-    private func completeCurrentPhase(shouldNotify: Bool) {
+    private func completeCurrentPhase(wasSkipped: Bool, shouldNotify: Bool) {
         guard let phase else {
             stop()
             return
@@ -242,10 +244,13 @@ final class PomodoroTimer: ObservableObject {
         timer?.invalidate()
         timer = nil
         endDate = nil
+        pausedRemainingInterval = nil
 
         switch phase {
         case .focus:
-            completedFocusCount += 1
+            if !wasSkipped {
+                completedFocusCount += 1
+            }
             focusSessionsInCycle += 1
 
             let nextPhase: PomodoroPhase
@@ -281,12 +286,9 @@ final class PomodoroTimer: ObservableObject {
 
     private func duration(for phase: PomodoroPhase) -> Int {
         switch phase {
-        case .focus:
-            configuration.focusDuration
-        case .shortBreak:
-            configuration.shortBreakDuration
-        case .longBreak:
-            configuration.longBreakDuration
+        case .focus: configuration.focusDuration
+        case .shortBreak: configuration.shortBreakDuration
+        case .longBreak: configuration.longBreakDuration
         }
     }
 
@@ -295,26 +297,40 @@ final class PomodoroTimer: ObservableObject {
     }
 
     private static func format(seconds: Int) -> String {
-        let minutes = max(seconds, 0) / 60
-        let seconds = max(seconds, 0) % 60
-        return String(format: "%02d:%02d", minutes, seconds)
+        let clamped = max(seconds, 0)
+        return String(format: "%02d:%02d", clamped / 60, clamped % 60)
     }
-
 }
 
 @MainActor
 private enum PomodoroNotificationService {
     private static let delegate = PomodoroNotificationDelegate()
+    private static var hasRequestedAuthorization = false
 
     static func deliver(title: String, body: String) {
+        // Guard against unit test / CLI processes without a valid .app bundle.
+        guard Bundle.main.bundleURL.pathExtension == "app" else {
+            return
+        }
+
         NSApp.requestUserAttention(.informationalRequest)
 
         Task {
             let center = UNUserNotificationCenter.current()
-            center.delegate = delegate
+            if center.delegate == nil {
+                center.delegate = delegate
+            }
 
             do {
-                let granted = try await center.requestAuthorization(options: [.alert, .sound])
+                let granted: Bool
+                if !hasRequestedAuthorization {
+                    hasRequestedAuthorization = true
+                    granted = try await center.requestAuthorization(options: [.alert, .sound])
+                } else {
+                    let settings = await center.notificationSettings()
+                    granted = settings.authorizationStatus == .authorized
+                        || settings.authorizationStatus == .provisional
+                }
 
                 guard granted else {
                     NSSound.beep()

@@ -3,8 +3,7 @@ import ApplicationServices
 import CoreGraphics
 import Foundation
 
-@MainActor
-final class AccessibilityElementScanner {
+final class AccessibilityElementScanner: Sendable {
     private let permissionService: PermissionService
     private let ownProcessID = ProcessInfo.processInfo.processIdentifier
 
@@ -12,161 +11,168 @@ final class AccessibilityElementScanner {
         self.permissionService = permissionService
     }
 
-    func scanFrontmostApplication() -> ScreenNavigationScanResult {
+    /// Scans the frontmost inspectable application's accessibility tree off the main thread.
+    func scanFrontmostApplication() async -> ScreenNavigationScanResult {
         guard permissionService.currentStatus().isAccessibilityTrusted else {
             return .permissionRequired
         }
 
-        guard let application = frontmostApplication() else {
+        let targetInfo: (pid: pid_t, displayBounds: [CGRect])? = await MainActor.run {
+            guard let app = AccessibilityService.frontmostInspectableApplication(
+                excludingProcessID: ownProcessID,
+                minimumWindowSize: Self.minimumWindowSize
+            ) else {
+                return nil
+            }
+            return (app.processIdentifier, DisplayGeometry.allQuartzBounds())
+        }
+
+        guard let targetInfo else {
             return .noFrontmostApplication
         }
 
-        let appElement = AXUIElementCreateApplication(application.processIdentifier)
+        let pid = targetInfo.pid
+        let displayBounds = targetInfo.displayBounds
+
+        return await Task.detached(priority: .userInitiated) {
+            Self.scan(processID: pid, displayBounds: displayBounds)
+        }.value
+    }
+
+    private static func scan(processID: pid_t, displayBounds: [CGRect]) -> ScreenNavigationScanResult {
+        let appElement = AXUIElementCreateApplication(processID)
+        AccessibilityService.setMessagingTimeout(appElement)
+
         let roots = rootElements(from: appElement)
         guard !roots.isEmpty else {
             return .noCandidates
         }
 
-        let candidates = scanCandidates(from: roots)
-        let filteredCandidates = filteredOverlappingCandidates(candidates)
+        let candidates = scanCandidates(from: roots, displayBounds: displayBounds)
+        let filtered = filteredOverlappingCandidates(candidates)
             .sorted(by: visualOrder)
-            .prefix(Self.maxCandidates)
+            .prefix(maxCandidates)
 
-        let elements = Array(filteredCandidates)
-        return elements.isEmpty ? .noCandidates : .success(
-            processID: application.processIdentifier,
-            elements: elements
-        )
+        let elements = Array(filtered)
+        return elements.isEmpty ? .noCandidates : .success(processID: processID, elements: elements)
     }
 
-    private func rootElements(from appElement: AXUIElement) -> [AXUIElement] {
+    private static func rootElements(from appElement: AXUIElement) -> [AXUIElement] {
         var roots: [AXUIElement] = []
+        var seen = Set<AXElementRef>()
 
-        if let focusedWindow = elementAttribute(appElement, kAXFocusedWindowAttribute) {
+        if let focusedWindow = AccessibilityService.element(appElement, kAXFocusedWindowAttribute) {
+            seen.insert(AXElementRef(focusedWindow))
             roots.append(focusedWindow)
         }
 
-        for window in elementArrayAttribute(appElement, kAXWindowsAttribute) where !contains(roots, window) {
-            roots.append(window)
+        for window in AccessibilityService.elements(appElement, kAXWindowsAttribute) {
+            if seen.insert(AXElementRef(window)).inserted {
+                roots.append(window)
+            }
         }
 
         return roots
     }
 
-    private func frontmostApplication() -> NSRunningApplication? {
-        if let application = NSWorkspace.shared.frontmostApplication,
-           isInspectableApplication(application) {
-            return application
-        }
-
-        if let application = topmostWindowOwnerApplication() {
-            return application
-        }
-
-        return NSWorkspace.shared.runningApplications.first { application in
-            application.isActive && isInspectableApplication(application)
-        }
-    }
-
-    private func topmostWindowOwnerApplication() -> NSRunningApplication? {
-        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-        guard let windowInfoList = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
-            return nil
-        }
-
-        for windowInfo in windowInfoList {
-            guard let ownerPID = windowInfo[kCGWindowOwnerPID as String] as? pid_t,
-                  ownerPID != ownProcessID,
-                  let layer = windowInfo[kCGWindowLayer as String] as? Int,
-                  layer == 0,
-                  let alpha = windowInfo[kCGWindowAlpha as String] as? Double,
-                  alpha > 0,
-                  let bounds = windowInfo[kCGWindowBounds as String] as? [String: CGFloat],
-                  let width = bounds["Width"],
-                  let height = bounds["Height"],
-                  width >= Self.minimumWindowSize,
-                  height >= Self.minimumWindowSize,
-                  let application = NSRunningApplication(processIdentifier: ownerPID),
-                  isInspectableApplication(application)
-            else {
-                continue
-            }
-
-            return application
-        }
-
-        return nil
-    }
-
-    private func isInspectableApplication(_ application: NSRunningApplication) -> Bool {
-        application.processIdentifier != ownProcessID
-            && !application.isTerminated
-            && application.activationPolicy != .prohibited
-    }
-
-    private func scanCandidates(from roots: [AXUIElement]) -> [ScreenNavigationElement] {
+    private static func scanCandidates(
+        from roots: [AXUIElement],
+        displayBounds: [CGRect]
+    ) -> [ScreenNavigationElement] {
         var candidates: [ScreenNavigationElement] = []
         var queue = roots.map { root in
-            QueuedElement(element: root, depth: 0, windowFrame: frame(of: root))
+            QueuedElement(element: root, depth: 0, windowFrame: AccessibilityService.frame(of: root))
         }
-        var visited = Set<CFHashCode>()
+        var queueHead = 0
+        var visited = Set<AXElementRef>()
         var visitedCount = 0
 
-        while !queue.isEmpty, visitedCount < Self.maxVisitedElements, candidates.count < Self.maxRawCandidates {
-            let item = queue.removeFirst()
-            let hash = CFHash(item.element)
-            guard !visited.contains(hash) else {
+        while queueHead < queue.count,
+              visitedCount < maxVisitedElements,
+              candidates.count < maxRawCandidates,
+              !Task.isCancelled {
+            let item = queue[queueHead]
+            queueHead += 1
+
+            guard visited.insert(AXElementRef(item.element)).inserted else {
                 continue
             }
-
-            visited.insert(hash)
             visitedCount += 1
 
-            if let candidate = candidate(from: item.element, windowFrame: item.windowFrame) {
+            let attrs = AccessibilityService.multipleAttributes(item.element, names: scanAttributes)
+
+            if let candidate = candidate(
+                from: item.element,
+                attributes: attrs,
+                windowFrame: item.windowFrame,
+                displayBounds: displayBounds
+            ) {
                 candidates.append(candidate)
             }
 
-            guard item.depth < Self.maxTraversalDepth else {
+            guard item.depth < maxTraversalDepth else {
                 continue
             }
 
-            for child in children(of: item.element) {
-                queue.append(
-                    QueuedElement(
-                        element: child,
-                        depth: item.depth + 1,
-                        windowFrame: item.windowFrame
-                    )
-                )
+            let nextDepth = item.depth + 1
+            if let children = attrs[kAXChildrenAttribute] as? [AXUIElement] {
+                for child in children {
+                    queue.append(QueuedElement(element: child, depth: nextDepth, windowFrame: item.windowFrame))
+                }
+            }
+            if let contents = attrs[kAXContentsAttribute] as? [AXUIElement] {
+                for content in contents {
+                    queue.append(QueuedElement(element: content, depth: nextDepth, windowFrame: item.windowFrame))
+                }
             }
         }
 
         return candidates
     }
 
-    private func candidate(from element: AXUIElement, windowFrame: CGRect?) -> ScreenNavigationElement? {
-        guard let role = stringAttribute(element, kAXRoleAttribute),
-              isEnabled(element),
-              !isHidden(element),
-              let frame = frame(of: element),
-              isUsable(frame, role: role, windowFrame: windowFrame)
+    private static func candidate(
+        from element: AXUIElement,
+        attributes: [String: AnyObject],
+        windowFrame: CGRect?,
+        displayBounds: [CGRect]
+    ) -> ScreenNavigationElement? {
+        guard let role = attributes[kAXRoleAttribute] as? String else {
+            return nil
+        }
+
+        if let enabled = (attributes[kAXEnabledAttribute] as? NSNumber)?.boolValue, !enabled {
+            return nil
+        }
+        if let hidden = (attributes[kAXHiddenAttribute] as? NSNumber)?.boolValue, hidden {
+            return nil
+        }
+
+        guard let origin = AccessibilityService.point(from: attributes[kAXPositionAttribute]),
+              let size = AccessibilityService.size(from: attributes[kAXSizeAttribute])
         else {
             return nil
         }
+        let frame = CGRect(origin: origin, size: size)
 
-        let actions = actionNames(of: element)
-        let supportsPress = actions.contains(kAXPressAction)
-        let prefersFocus = Self.focusRoles.contains(role)
-        let hasExplicitRole = Self.actionableRoles.contains(role)
-        let hasAction = hasExplicitRole || supportsPress || prefersFocus
-
-        guard hasAction else {
+        guard isUsable(frame, role: role, windowFrame: windowFrame, displayBounds: displayBounds) else {
             return nil
         }
 
+        let actions = AccessibilityService.actionNames(of: element)
+        let supportsPress = actions.contains(kAXPressAction)
+        let prefersFocus = focusRoles.contains(role)
+        let hasExplicitRole = actionableRoles.contains(role)
+        guard hasExplicitRole || supportsPress || prefersFocus else {
+            return nil
+        }
+
+        let title = titleAttributeKeys.lazy
+            .compactMap { attributes[$0] as? String }
+            .first { !$0.isEmpty }
+
         return ScreenNavigationElement(
             role: role,
-            title: title(of: element),
+            title: title,
             frame: frame,
             supportsPress: supportsPress,
             prefersFocus: prefersFocus,
@@ -174,47 +180,14 @@ final class AccessibilityElementScanner {
         )
     }
 
-    private func children(of element: AXUIElement) -> [AXUIElement] {
-        var children = elementArrayAttribute(element, kAXChildrenAttribute)
-
-        if let contents = attributeValue(element, kAXContentsAttribute) as? [AXUIElement] {
-            children.append(contentsOf: contents)
-        }
-
-        return children
-    }
-
-    private func frame(of element: AXUIElement) -> CGRect? {
-        guard let position = pointAttribute(element, kAXPositionAttribute),
-              let size = sizeAttribute(element, kAXSizeAttribute)
-        else {
-            return nil
-        }
-
-        return CGRect(origin: position, size: size)
-    }
-
-    private func title(of element: AXUIElement) -> String? {
-        for attribute in [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute, kAXValueAttribute] {
-            if let value = stringAttribute(element, attribute), !value.isEmpty {
-                return value
-            }
-        }
-
-        return nil
-    }
-
-    private func isEnabled(_ element: AXUIElement) -> Bool {
-        boolAttribute(element, kAXEnabledAttribute) ?? true
-    }
-
-    private func isHidden(_ element: AXUIElement) -> Bool {
-        boolAttribute(element, kAXHiddenAttribute) ?? false
-    }
-
-    private func isUsable(_ frame: CGRect, role: String, windowFrame: CGRect?) -> Bool {
-        guard frame.width >= Self.minimumElementSize,
-              frame.height >= Self.minimumElementSize,
+    private static func isUsable(
+        _ frame: CGRect,
+        role: String,
+        windowFrame: CGRect?,
+        displayBounds: [CGRect]
+    ) -> Bool {
+        guard frame.width >= minimumElementSize,
+              frame.height >= minimumElementSize,
               frame.isFinite
         else {
             return false
@@ -224,17 +197,15 @@ final class AccessibilityElementScanner {
             return false
         }
 
-        return NSScreen.screens.contains { screen in
-            !screen.frame.intersection(frame).isNull
-        }
+        return displayBounds.contains { !$0.intersection(frame).isNull }
     }
 
-    private func isOversizedTextTarget(
+    private static func isOversizedTextTarget(
         _ frame: CGRect,
         role: String,
         windowFrame: CGRect?
     ) -> Bool {
-        guard Self.largeTextTargetRoles.contains(role),
+        guard largeTextTargetRoles.contains(role),
               let windowFrame,
               windowFrame.width > 0,
               windowFrame.height > 0
@@ -245,123 +216,60 @@ final class AccessibilityElementScanner {
         let widthRatio = frame.width / windowFrame.width
         let heightRatio = frame.height / windowFrame.height
         let areaRatio = area(of: frame) / area(of: windowFrame)
-
         return areaRatio > 0.28 || (widthRatio > 0.55 && heightRatio > 0.35)
     }
 
-    private func filteredOverlappingCandidates(
+    private static func filteredOverlappingCandidates(
         _ candidates: [ScreenNavigationElement]
     ) -> [ScreenNavigationElement] {
-        var kept: [ScreenNavigationElement] = []
+        var accepted: [ScreenNavigationElement] = []
 
-        for candidate in candidates.sorted(by: { area(of: $0.frame) < area(of: $1.frame) }) {
-            let isNearDuplicate = kept.contains { existing in
-                let intersection = existing.frame.intersection(candidate.frame)
-                guard !intersection.isNull else {
-                    return false
-                }
-
-                let overlap = area(of: intersection) / min(area(of: existing.frame), area(of: candidate.frame))
-                return overlap > 0.88
+        for candidate in candidates.sorted(by: preferredOverlapOrder) {
+            if accepted.contains(where: { isNearDuplicate($0.frame, candidate.frame) }) {
+                continue
             }
-
-            if !isNearDuplicate {
-                kept.append(candidate)
-            }
+            accepted.append(candidate)
         }
 
-        return kept
+        return accepted
     }
 
-    private func visualOrder(_ lhs: ScreenNavigationElement, _ rhs: ScreenNavigationElement) -> Bool {
-        let yDelta = abs(lhs.frame.minY - rhs.frame.minY)
+    private static func preferredOverlapOrder(
+        _ lhs: ScreenNavigationElement,
+        _ rhs: ScreenNavigationElement
+    ) -> Bool {
+        let lhsArea = area(of: lhs.frame)
+        let rhsArea = area(of: rhs.frame)
+        if abs(lhsArea - rhsArea) > 24 {
+            return lhsArea < rhsArea
+        }
+        return visualOrder(lhs, rhs)
+    }
 
-        if yDelta > 8 {
+    private static func visualOrder(
+        _ lhs: ScreenNavigationElement,
+        _ rhs: ScreenNavigationElement
+    ) -> Bool {
+        if abs(lhs.frame.minY - rhs.frame.minY) > 12 {
             return lhs.frame.minY < rhs.frame.minY
         }
-
         return lhs.frame.minX < rhs.frame.minX
     }
 
-    private func area(of rect: CGRect) -> CGFloat {
-        max(0, rect.width) * max(0, rect.height)
+    private static func isNearDuplicate(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
+        let intersection = lhs.intersection(rhs)
+        guard !intersection.isNull else { return false }
+
+        let smallerArea = min(area(of: lhs), area(of: rhs))
+        guard smallerArea > 0 else { return false }
+
+        let overlapRatio = area(of: intersection) / smallerArea
+        let centerDistance = hypot(lhs.midX - rhs.midX, lhs.midY - rhs.midY)
+        return overlapRatio > 0.72 && centerDistance < 14
     }
 
-    private func attributeValue(_ element: AXUIElement, _ attribute: String) -> AnyObject? {
-        var value: CFTypeRef?
-        let result = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
-        guard result == .success else {
-            return nil
-        }
-
-        return value as AnyObject?
-    }
-
-    private func stringAttribute(_ element: AXUIElement, _ attribute: String) -> String? {
-        attributeValue(element, attribute) as? String
-    }
-
-    private func boolAttribute(_ element: AXUIElement, _ attribute: String) -> Bool? {
-        attributeValue(element, attribute) as? Bool
-    }
-
-    private func elementAttribute(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
-        guard let value = attributeValue(element, attribute),
-              CFGetTypeID(value) == AXUIElementGetTypeID()
-        else {
-            return nil
-        }
-
-        return (value as! AXUIElement)
-    }
-
-    private func elementArrayAttribute(_ element: AXUIElement, _ attribute: String) -> [AXUIElement] {
-        attributeValue(element, attribute) as? [AXUIElement] ?? []
-    }
-
-    private func pointAttribute(_ element: AXUIElement, _ attribute: String) -> CGPoint? {
-        guard let value = attributeValue(element, attribute),
-              CFGetTypeID(value) == AXValueGetTypeID()
-        else {
-            return nil
-        }
-
-        var point = CGPoint.zero
-        guard AXValueGetValue(value as! AXValue, .cgPoint, &point) else {
-            return nil
-        }
-
-        return point
-    }
-
-    private func sizeAttribute(_ element: AXUIElement, _ attribute: String) -> CGSize? {
-        guard let value = attributeValue(element, attribute),
-              CFGetTypeID(value) == AXValueGetTypeID()
-        else {
-            return nil
-        }
-
-        var size = CGSize.zero
-        guard AXValueGetValue(value as! AXValue, .cgSize, &size) else {
-            return nil
-        }
-
-        return size
-    }
-
-    private func actionNames(of element: AXUIElement) -> [String] {
-        var actionNames: CFArray?
-        let result = AXUIElementCopyActionNames(element, &actionNames)
-        guard result == .success else {
-            return []
-        }
-
-        return actionNames as? [String] ?? []
-    }
-
-    private func contains(_ elements: [AXUIElement], _ target: AXUIElement) -> Bool {
-        let targetHash = CFHash(target)
-        return elements.contains { CFHash($0) == targetHash }
+    private static func area(of rect: CGRect) -> CGFloat {
+        rect.width * rect.height
     }
 
     private struct QueuedElement {
@@ -370,40 +278,62 @@ final class AccessibilityElementScanner {
         let windowFrame: CGRect?
     }
 
-    private static let maxCandidates = 120
-    private static let maxRawCandidates = 180
-    private static let maxVisitedElements = 1_200
-    private static let maxTraversalDepth = 10
-    private static let minimumElementSize: CGFloat = 6
-    private static let minimumWindowSize: CGFloat = 24
+    private static let titleAttributeKeys = [
+        kAXTitleAttribute,
+        kAXDescriptionAttribute,
+        kAXHelpAttribute,
+        kAXValueAttribute
+    ]
+
+    private static let scanAttributes = [
+        kAXRoleAttribute,
+        kAXEnabledAttribute,
+        kAXHiddenAttribute,
+        kAXPositionAttribute,
+        kAXSizeAttribute,
+        kAXTitleAttribute,
+        kAXDescriptionAttribute,
+        kAXHelpAttribute,
+        kAXValueAttribute,
+        kAXChildrenAttribute,
+        kAXContentsAttribute
+    ]
 
     private static let actionableRoles: Set<String> = [
         kAXButtonRole,
-        "AXLink",
-        kAXTextFieldRole,
-        kAXTextAreaRole,
         kAXCheckBoxRole,
         kAXRadioButtonRole,
         kAXPopUpButtonRole,
         kAXMenuButtonRole,
-        kAXMenuItemRole
+        kAXMenuItemRole,
+        kAXDisclosureTriangleRole,
+        kAXTabGroupRole,
+        "AXLink",
+        "AXTab"
     ]
 
     private static let focusRoles: Set<String> = [
         kAXTextFieldRole,
-        kAXTextAreaRole
+        kAXTextAreaRole,
+        kAXComboBoxRole,
+        "AXSearchField"
     ]
 
     private static let largeTextTargetRoles: Set<String> = [
-        kAXTextAreaRole
+        kAXTextAreaRole,
+        "AXWebArea"
     ]
+
+    private static let minimumElementSize: CGFloat = 10
+    private static let minimumWindowSize: CGFloat = 40
+    private static let maxVisitedElements = 1_200
+    private static let maxRawCandidates = 240
+    private static let maxCandidates = 120
+    private static let maxTraversalDepth = 14
 }
 
 private extension CGRect {
     var isFinite: Bool {
-        origin.x.isFinite
-            && origin.y.isFinite
-            && size.width.isFinite
-            && size.height.isFinite
+        origin.x.isFinite && origin.y.isFinite && size.width.isFinite && size.height.isFinite
     }
 }

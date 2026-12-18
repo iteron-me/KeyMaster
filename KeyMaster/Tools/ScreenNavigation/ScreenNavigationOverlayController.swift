@@ -4,7 +4,7 @@ import SwiftUI
 @MainActor
 final class ScreenNavigationOverlayController {
     private let state = ScreenNavigationOverlayState()
-    private var windows: [ScreenNavigationOverlayWindow] = []
+    private var windows: [FullscreenOverlayWindowFactory.OverlayWindow] = []
 
     func show(targets: [ScreenNavigationHintTarget]) {
         close()
@@ -38,51 +38,20 @@ final class ScreenNavigationOverlayController {
         let preparedWindows = NSScreen.screens.map { screen in
             let view = ScreenNavigationOverlayView(
                 state: state,
-                screenFrame: screen.frame
+                displayBounds: DisplayGeometry.quartzBounds(for: screen)
             )
-
-            let controller = NSHostingController(rootView: view.appLanguage())
-            controller.view.frame = NSRect(origin: .zero, size: screen.frame.size)
-            controller.view.wantsLayer = true
-
-            let window = ScreenNavigationOverlayWindow(
-                contentRect: screen.frame,
-                styleMask: .borderless,
-                backing: .buffered,
-                defer: false,
-                screen: screen
+            return FullscreenOverlayWindowFactory.makeWindow(
+                for: screen,
+                allowsKeyFocus: false,
+                ignoresMouseEvents: true,
+                rootView: view
             )
-            window.contentViewController = controller
-            window.isReleasedWhenClosed = false
-            window.isOpaque = false
-            window.backgroundColor = .clear
-            window.alphaValue = 0
-            window.animationBehavior = .none
-            window.hasShadow = false
-            window.level = .screenSaver
-            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-            window.ignoresMouseEvents = true
-            return window
         }
 
-        guard !preparedWindows.isEmpty else {
-            return
-        }
+        guard !preparedWindows.isEmpty else { return }
 
         windows = preparedWindows
-        windows.forEach { window in
-            window.contentView?.layoutSubtreeIfNeeded()
-            window.contentView?.displayIfNeeded()
-        }
-
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0
-            context.allowsImplicitAnimation = false
-            windows.forEach { window in
-                window.alphaValue = 1
-                window.orderFrontRegardless()
-            }
-        }
+        FullscreenOverlayWindowFactory.reveal(windows)
     }
 }
 
@@ -91,8 +60,4 @@ final class ScreenNavigationOverlayState: ObservableObject {
     @Published var targets: [ScreenNavigationHintTarget] = []
     @Published var inputPrefix = ""
     @Published var message: String?
-}
-
-final class ScreenNavigationOverlayWindow: NSWindow {
-    override var canBecomeKey: Bool { false }
 }

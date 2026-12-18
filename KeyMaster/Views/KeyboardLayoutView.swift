@@ -178,13 +178,16 @@ struct KeyboardLayoutView: View {
         return appState.activeModifiers.contains(modifier)
     }
 
-    private func openEditor(for key: KeyboardKey, from sourceView: NSView) {
+    private func openEditor(
+        for key: KeyboardKey,
+        from sourceView: NSView,
+        initialModifiers: Set<ModifierKey>? = nil
+    ) {
         var transaction = Transaction()
         transaction.disablesAnimations = true
         transaction.animation = nil
 
         withTransaction(transaction) {
-            appState.select(key)
             editingKey = key
         }
 
@@ -195,6 +198,7 @@ struct KeyboardLayoutView: View {
         menuPresenter?.present(
             key: key,
             appState: appState,
+            initialModifiers: initialModifiers,
             from: sourceView,
             close: closeEditor
         )
@@ -204,7 +208,9 @@ struct KeyboardLayoutView: View {
         removeKeyDownMonitor()
 
         keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            if event.keyCode == 53, menuPresenter != nil {
+            if event.keyCode == 53,
+               menuPresenter != nil,
+               event.window?.isVisible == true {
                 closeEditor()
                 return nil
             }
@@ -223,7 +229,7 @@ struct KeyboardLayoutView: View {
             }
 
             appState.setActiveModifiers(modifiers)
-            openEditor(for: key, from: sourceView)
+            openEditor(for: key, from: sourceView, initialModifiers: modifiers)
             return nil
         }
     }
@@ -594,8 +600,6 @@ private struct KeyLegendView: View {
 private struct ActionBadge: View {
     let action: KeyAction
 
-    @State private var appIcon: NSImage?
-
     var body: some View {
         switch action {
         case .openApp(let bundleIdentifier, _):
@@ -615,7 +619,7 @@ private struct ActionBadge: View {
         case .runTool(let invocation):
             labelBadge(
                 systemImage: ToolRegistry.shared.tool(for: invocation.toolID)?.systemImage ?? "wrench.and.screwdriver.fill",
-                text: invocation.displayName,
+                text: invocation.localizedDisplayName,
                 tint: .orange
             )
         case .lockScreen:
@@ -634,31 +638,14 @@ private struct ActionBadge: View {
     }
 
     private func appBadge(bundleIdentifier: String) -> some View {
-        Group {
-            if let appIcon {
-                Image(nsImage: appIcon)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .padding(2)
-            } else {
-                Image(systemName: ActionKind.app.systemImage)
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.white)
-            }
-        }
-        .frame(width: 20, height: 20)
-        .background(.thinMaterial, in: Circle())
-        .overlay(
-            Circle()
-                .strokeBorder(Color.white.opacity(0.62), lineWidth: 0.8)
-        )
-        .shadow(color: .black.opacity(0.10), radius: 2, y: 1)
-        .onAppear {
-            loadAppIcon(bundleIdentifier: bundleIdentifier)
-        }
-        .onChange(of: bundleIdentifier) { _, newBundleIdentifier in
-            loadAppIcon(bundleIdentifier: newBundleIdentifier)
-        }
+        AppIconView(bundleIdentifier: bundleIdentifier, size: 16)
+            .frame(width: 20, height: 20)
+            .background(.thinMaterial, in: Circle())
+            .overlay(
+                Circle()
+                    .strokeBorder(Color.white.opacity(0.62), lineWidth: 0.8)
+            )
+            .shadow(color: .black.opacity(0.10), radius: 2, y: 1)
     }
 
     private func labelBadge(
@@ -684,14 +671,6 @@ private struct ActionBadge: View {
                 .strokeBorder(Color.white.opacity(0.56), lineWidth: 0.8)
         )
         .shadow(color: .black.opacity(0.10), radius: 2, y: 1)
-    }
-
-    private func loadAppIcon(bundleIdentifier: String) {
-        appIcon = nil
-
-        AppIconCache.shared.icon(forBundleIdentifier: bundleIdentifier) { icon in
-            appIcon = icon
-        }
     }
 }
 

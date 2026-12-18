@@ -27,6 +27,8 @@ enum ActionPaletteSelectionReader {
 
         let processID = application.processIdentifier
         let applicationElement = AXUIElementCreateApplication(processID)
+        AccessibilityService.setMessagingTimeout(applicationElement)
+
         guard PermissionService().currentStatus().isAccessibilityTrusted else {
             return ActionPaletteCapture(
                 processID: processID,
@@ -37,21 +39,21 @@ enum ActionPaletteSelectionReader {
             )
         }
 
-        let focusedElement = elementAttribute(applicationElement, kAXFocusedUIElementAttribute)
+        let focusedElement = AccessibilityService.element(applicationElement, kAXFocusedUIElementAttribute)
         let accessibilityBounds = focusedElement.flatMap(selectionBounds)
-        let screen = accessibilityBounds.flatMap(screenContaining)
-            ?? targetScreen(applicationElement: applicationElement)
+        let screen = accessibilityBounds.flatMap { DisplayGeometry.screenContaining(quartzRect: $0) }
+            ?? AccessibilityService.focusedWindowFrame(for: processID).flatMap { DisplayGeometry.screenContaining(quartzRect: $0) }
             ?? fallbackScreen
         let appKitSelectionFrame = accessibilityBounds.map {
             ActionPaletteGeometry.appKitRect(
                 fromAccessibilityRect: $0,
-                displayBounds: displayBounds(for: screen),
+                displayBounds: DisplayGeometry.quartzBounds(for: screen),
                 screenFrame: screen.frame
             )
         }
 
         guard let focusedElement,
-              let rawText = attributeValue(focusedElement, kAXSelectedTextAttribute) as? String,
+              let rawText = AccessibilityService.string(focusedElement, kAXSelectedTextAttribute),
               let text = ActionPaletteSupport.selectedText(from: rawText)
         else {
             return ActionPaletteCapture(
@@ -82,40 +84,8 @@ enum ActionPaletteSelectionReader {
         )
     }
 
-    private static func targetScreen(applicationElement: AXUIElement) -> NSScreen? {
-        guard let window = elementAttribute(applicationElement, kAXFocusedWindowAttribute),
-              let frame = frame(of: window)
-        else {
-            return nil
-        }
-        return screenContaining(frame)
-    }
-
-    private static func screenContaining(_ accessibilityFrame: CGRect) -> NSScreen? {
-        guard let screen = NSScreen.screens.max(by: { lhs, rhs in
-            intersectionArea(accessibilityFrame, displayBounds(for: lhs))
-                < intersectionArea(accessibilityFrame, displayBounds(for: rhs))
-        }), intersectionArea(accessibilityFrame, displayBounds(for: screen)) > 0 else {
-            return nil
-        }
-        return screen
-    }
-
-    private static func displayBounds(for screen: NSScreen) -> CGRect {
-        let key = NSDeviceDescriptionKey("NSScreenNumber")
-        guard let number = screen.deviceDescription[key] as? NSNumber else {
-            return screen.frame
-        }
-        return CGDisplayBounds(CGDirectDisplayID(number.uint32Value))
-    }
-
-    private static func intersectionArea(_ lhs: CGRect, _ rhs: CGRect) -> CGFloat {
-        let intersection = lhs.intersection(rhs)
-        return intersection.isNull ? 0 : intersection.width * intersection.height
-    }
-
     private static func selectionBounds(of element: AXUIElement) -> CGRect? {
-        guard let rangeValue = attributeValue(element, kAXSelectedTextRangeAttribute),
+        guard let rangeValue = AccessibilityService.attribute(element, kAXSelectedTextRangeAttribute),
               CFGetTypeID(rangeValue) == AXValueGetTypeID()
         else {
             return nil
@@ -143,42 +113,6 @@ enum ActionPaletteSelectionReader {
             return nil
         }
         return rect
-    }
-
-    private static func frame(of element: AXUIElement) -> CGRect? {
-        guard let positionValue = attributeValue(element, kAXPositionAttribute),
-              CFGetTypeID(positionValue) == AXValueGetTypeID(),
-              let sizeValue = attributeValue(element, kAXSizeAttribute),
-              CFGetTypeID(sizeValue) == AXValueGetTypeID()
-        else {
-            return nil
-        }
-
-        var position = CGPoint.zero
-        var size = CGSize.zero
-        guard AXValueGetValue(positionValue as! AXValue, .cgPoint, &position),
-              AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
-        else {
-            return nil
-        }
-        return CGRect(origin: position, size: size)
-    }
-
-    private static func attributeValue(_ element: AXUIElement, _ attribute: String) -> AnyObject? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else {
-            return nil
-        }
-        return value as AnyObject?
-    }
-
-    private static func elementAttribute(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
-        guard let value = attributeValue(element, attribute),
-              CFGetTypeID(value) == AXUIElementGetTypeID()
-        else {
-            return nil
-        }
-        return (value as! AXUIElement)
     }
 }
 
